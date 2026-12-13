@@ -297,6 +297,84 @@ void testQuoteAndZenModesAndWeakHandle() {
     danglingHandle.disconnect(); // Safe no-op
 }
 
+void testSessionRulesWeakKeysAndRepoKeyStats() {
+    auto clock = std::make_shared<FakeClock>();
+    auto repo = typr::makeMemoryRepository();
+
+    // 1. Sudden death fails on first wrong char and does NOT auto-save
+    {
+        auto provider = *typr::makeStringProvider("hello world");
+        typr::EngineConfig cfg{};
+        cfg.testMode = typr::TestMode::words(2);
+        cfg.rules.suddenDeath = true;
+        cfg.contentProvider = provider;
+        cfg.autoSaveRepo = repo;
+        cfg.autoSaveEnabled = true;
+        cfg.clock = clock;
+
+        auto engine = *typr::Engine::create(std::move(cfg));
+        CHECK(engine.start().has_value());
+        engine.keyPress('h');
+        engine.keyPress('x'); // wrong -> sudden death!
+        CHECK(engine.state() == typr::EngineState::Finished);
+        CHECK(engine.finishReason() == typr::FinishReason::Failed);
+        CHECK(*repo->getCount() == 0);
+    }
+
+    // 2. minWpm fails after 3s grace period
+    {
+        auto provider = *typr::makeStringProvider("hello world");
+        typr::EngineConfig cfg{};
+        cfg.testMode = typr::TestMode::words(2);
+        cfg.rules.minWpm = 100.0;
+        cfg.contentProvider = provider;
+        cfg.clock = clock;
+
+        auto engine = *typr::Engine::create(std::move(cfg));
+        CHECK(engine.start().has_value());
+        engine.keyPress('h');
+        clock->advance(std::chrono::milliseconds{3500});
+        engine.tick();
+        CHECK(engine.state() == typr::EngineState::Finished);
+        CHECK(engine.finishReason() == typr::FinishReason::Failed);
+    }
+
+    // 3. WeakKeyProvider prioritizes words containing target keys
+    {
+        auto base = *typr::makeStringProvider("cat dog zebra quiz apple");
+        auto weak = *typr::makeWeakKeyProvider(base, {U'z', U'q'});
+        auto chunk = weak->nextChunk();
+        CHECK(chunk.has_value());
+        const auto tokens = typr::tokenizeWords(chunk->text);
+        CHECK(tokens.size() >= 2);
+        CHECK(tokens[0] == "zebra" && tokens[1] == "quiz");
+    }
+
+    // 4. Repository key_stats & getBestWpmByMode
+    {
+        std::vector<typr::KeyStat> ks = {
+            typr::KeyStat{U'p', 8, 2, 1200.0},
+            typr::KeyStat{U'e', 20, 0, 1600.0},
+        };
+        CHECK(repo->recordKeyStats(ks).has_value());
+        CHECK(repo->recordKeyStats(ks).has_value()); // accumulates!
+        auto loaded = *repo->getKeyStats();
+        CHECK(loaded.size() == 2);
+        CHECK(loaded[0].codepoint == U'e' && loaded[0].hits == 40);
+        CHECK(loaded[1].codepoint == U'p' && loaded[1].hits == 16 && loaded[1].misses == 4);
+
+        typr::SessionData s1{};
+        s1.mode = "time:30"; s1.wpm = 80.0;
+        typr::SessionData s2{};
+        s2.mode = "time:30"; s2.wpm = 95.0;
+        CHECK(repo->saveSession(s1).has_value());
+        CHECK(repo->saveSession(s2).has_value());
+        auto best = *repo->getBestWpmByMode("time:30");
+        CHECK(best.has_value() && std::fabs(best->wpm - 95.0) < 0.01);
+        CHECK(!(*repo->getBestWpmByMode("words:50")).has_value());
+    }
+}
+
 } // namespace
 
 int main() {
@@ -305,6 +383,7 @@ int main() {
     testStopOnErrorAndConfidencePolicies();
     testTimeModeTimelinePauseAndAutoSave();
     testQuoteAndZenModesAndWeakHandle();
+    testSessionRulesWeakKeysAndRepoKeyStats();
 
     if (g_failed == 0) {
         std::printf("typr_test_cpp_core: ALL PASSED\n");

@@ -129,9 +129,39 @@ static void test_zen_and_backspace_word(void) {
     typr_engine_destroy(engine);
 }
 
+static void test_sudden_death_and_pb_by_mode(void) {
+    TyprContentProvider* provider = typr_content_from_string("hello world");
+    TyprEngineConfig cfg = {0};
+    cfg.test_mode.kind = TYPR_TEST_WORDS;
+    cfg.test_mode.word_count = 2;
+    cfg.rules.sudden_death = true;
+    cfg.content_provider = provider;
+
+    TyprEngine* engine = typr_engine_create(&cfg);
+    CHECK(engine != NULL);
+    CHECK(typr_engine_start(engine) == TYPR_OK);
+    typr_engine_key_press(engine, 'h');
+    typr_engine_key_press(engine, 'z'); // wrong -> sudden death
+    CHECK(typr_engine_get_state(engine) == TYPR_STATE_FINISHED);
+    CHECK(typr_engine_get_finish_reason(engine) == TYPR_FINISH_FAILED);
+    typr_engine_destroy(engine);
+    typr_content_destroy(provider);
+
+    TyprRepository* repo = typr_repo_create_memory();
+    TyprSessionData d = {0};
+    memcpy(d.mode, "time:15", 8);
+    d.wpm = 102.5;
+    CHECK(typr_repo_save_session(repo, &d) > 0);
+    TyprSessionData best = {0};
+    CHECK(typr_repo_get_best_wpm_by_mode(repo, "time:15", &best));
+    CHECK(best.wpm > 102.0);
+    typr_repo_destroy(repo);
+}
+
 int main(void) {
     test_quote_and_word_snapshot();
     test_zen_and_backspace_word();
+    test_sudden_death_and_pb_by_mode();
 
     if (g_failed == 0) {
         printf("typr_test_c_api: ALL PASSED\n");

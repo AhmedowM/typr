@@ -103,6 +103,24 @@ void testSqliteRepositoryCrudAndMigration() {
     auto count = repo->getCount();
     CHECK(count.has_value() && *count == 42);
 
+    auto bestByMode = repo->getBestWpmByMode("time:30");
+    CHECK(bestByMode.has_value() && bestByMode->has_value());
+    CHECK(std::fabs((*bestByMode)->wpm - 76.0) < 0.01);
+
+    // Key stats accumulation & clear
+    std::vector<typr::KeyStat> ks = {
+        typr::KeyStat{U'a', 10, 1, 900.0},
+        typr::KeyStat{U'z', 5, 3, 1200.0},
+    };
+    CHECK(repo->recordKeyStats(ks).has_value());
+    CHECK(repo->recordKeyStats(ks).has_value());
+    auto loadedKs = *repo->getKeyStats();
+    CHECK(loadedKs.size() == 2);
+    CHECK(loadedKs[0].codepoint == U'a' && loadedKs[0].hits == 20 && loadedKs[0].misses == 2);
+    CHECK(loadedKs[1].codepoint == U'z' && loadedKs[1].hits == 10 && loadedKs[1].misses == 6);
+    CHECK(repo->clearKeyStats().has_value());
+    CHECK((*repo->getKeyStats()).empty());
+
     auto deleted = repo->deleteSession(*id1);
     CHECK(deleted.has_value() && *deleted == true);
 
