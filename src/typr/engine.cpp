@@ -2,9 +2,10 @@
 #include <typr/utf8.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cctype>
+#include <chrono>
 #include <ctime>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,7 +23,7 @@ struct EventBus {
     uint64_t nextId = 1;
     std::vector<Entry> listeners;
 
-    [[nodiscard]] uint64_t subscribe(EventCallback cb) {
+    uint64_t subscribe(EventCallback cb) {
         const uint64_t id = nextId++;
         listeners.push_back(Entry{id, std::move(cb)});
         return id;
@@ -32,12 +33,11 @@ struct EventBus {
         std::erase_if(listeners, [id](const Entry& e) { return e.id == id; });
     }
 
-    void emit(const Event& event) const {
-        // Copy active callbacks so listeners can safely disconnect during dispatch.
+    void emit(const Event& ev) const {
         const auto snapshot = listeners;
         for (const auto& entry : snapshot) {
             if (entry.callback) {
-                entry.callback(event);
+                entry.callback(ev);
             }
         }
     }
@@ -80,7 +80,7 @@ CallbackHandle::operator bool() const noexcept {
     return m_id != 0 && !m_bus.expired();
 }
 
-// ── EngineMode helpers ───────────────────────────────────────────────────────
+// ── Enum & TestMode Helpers ──────────────────────────────────────────────────
 
 namespace {
 
@@ -92,202 +92,392 @@ namespace {
     return out;
 }
 
-[[nodiscard]] std::string currentUtcIsoTimestamp() {
+[[nodiscard]] std::string currentUtcTimestamp() {
     const std::time_t now = std::time(nullptr);
-    std::tm tmInfo{};
-#if defined(_WIN32)
-    gmtime_s(&tmInfo, &now);
+    std::tm utc{};
+#ifdef _WIN32
+    gmtime_s(&utc, &now);
 #else
-    gmtime_r(&now, &tmInfo);
+    gmtime_r(&now, &utc);
 #endif
-    std::array<char, 24> buf{};
-    const size_t n = std::strftime(buf.data(), buf.size(), "%Y-%m-%dT%H:%M:%S", &tmInfo);
-    return std::string(buf.data(), n);
+    char buf[32]{};
+    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &utc);
+    return std::string(buf);
+}
+
+[[nodiscard]] Word makeTargetWord(std::string targetUtf8) {
+    Word w{};
+    w.target = utf8::decodeAll(targetUtf8);
+    w.targetUtf8 = std::move(targetUtf8);
+    return w;
+}
+
+void rebuildTypedUtf8(Word& word) {
+    word.typedUtf8.clear();
+    for (char32_t cp : word.typed) {
+        utf8::appendCodepoint(cp, word.typedUtf8);
+    }
 }
 
 } // namespace
 
-std::string_view toString(EngineMode mode) noexcept {
-    switch (mode) {
-        case EngineMode::Strict: return "strict";
-        case EngineMode::Flow:   return "flow";
+std::string_view toString(TestModeKind kind) noexcept {
+    switch (kind) {
+        case TestModeKind::Time:  return "time";
+        case TestModeKind::Words: return "words";
+        case TestModeKind::Quote: return "quote";
+        case TestModeKind::Zen:   return "zen";
     }
     return "unknown";
 }
 
-Result<EngineMode> engineModeFromString(std::string_view text) {
+std::string_view toString(StopOnError policy) noexcept {
+    switch (policy) {
+        case StopOnError::Off:    return "off";
+        case StopOnError::Letter: return "letter";
+        case StopOnError::Word:   return "word";
+    }
+    return "unknown";
+}
+
+std::string_view toString(ConfidenceMode mode) noexcept {
+    switch (mode) {
+        case ConfidenceMode::Off: return "off";
+        case ConfidenceMode::On:  return "on";
+        case ConfidenceMode::Max: return "max";
+    }
+    return "unknown";
+}
+
+Result<StopOnError> stopOnErrorFromString(std::string_view text) {
     const std::string lower = toLowerAscii(text);
-    if (lower == "strict") return EngineMode::Strict;
-    if (lower == "flow")   return EngineMode::Flow;
-    return makeError(ErrorCode::InvalidMode, "Unknown engine mode: " + std::string(text));
+    if (lower == "off" || lower == "flow") return StopOnError::Off;
+    if (lower == "letter" || lower == "strict") return StopOnError::Letter;
+    if (lower == "word") return StopOnError::Word;
+    return makeError(ErrorCode::InvalidMode, "Unknown StopOnError policy: " + std::string(text));
+}
+
+Result<ConfidenceMode> confidenceModeFromString(std::string_view text) {
+    const std::string lower = toLowerAscii(text);
+    if (lower == "off") return ConfidenceMode::Off;
+    if (lower == "on")  return ConfidenceMode::On;
+    if (lower == "max") return ConfidenceMode::Max;
+    return makeError(ErrorCode::InvalidMode, "Unknown ConfidenceMode: " + std::string(text));
+}
+
+std::string TestMode::label() const {
+    switch (kind) {
+        case TestModeKind::Time:  return "time:" + std::to_string(duration.count());
+        case TestModeKind::Words: return "words:" + std::to_string(wordCount);
+        case TestModeKind::Quote: return "quote";
+        case TestModeKind::Zen:   return "zen";
+    }
+    return "unknown";
 }
 
 // ── Engine::Impl ─────────────────────────────────────────────────────────────
 
 struct Engine::Impl {
-    EngineMode mode = EngineMode::Strict;
-    std::chrono::seconds timeout{0};
-    TimerStart timerStart = TimerStart::OnStart;
-    bool continuousSegments = false;
+    EngineConfig config;
+    std::shared_ptr<detail::EventBus> bus = std::make_shared<detail::EventBus>();
+    WordGenerator generator;
 
     EngineState state = EngineState::Idle;
-    StopCause stopCause = StopCause::None;
+    FinishReason finishReason = FinishReason::None;
 
-    std::shared_ptr<IContentProvider> contentProvider;
-    std::shared_ptr<IRepository> autoSaveRepo;
-    bool autoSaveEnabled = false;
-    std::shared_ptr<ILogger> logger;
-    std::shared_ptr<IClock> clock;
-    std::shared_ptr<detail::EventBus> bus = std::make_shared<detail::EventBus>();
+    std::vector<Word> words;
+    size_t activeWordIndex = 0;
+    size_t activeCharIndex = 0;
+    std::optional<QuoteMeta> quote;
 
-    // Active segment state
-    std::string text;
-    std::vector<char32_t> codepoints;
-    std::vector<uint8_t> incorrectFlags;
-    size_t cursorIndex = 0;
-    size_t segmentIndex = 0;
-    uint64_t priorSegmentsChars = 0;
+    // Timing state
+    bool timerStarted = false;
+    Clock::time_point startTime{};
+    Clock::time_point pauseStart{};
+    Clock::time_point lastKeystrokeTime{};
+    std::chrono::nanoseconds accumulatedPaused{0};
+    std::chrono::milliseconds frozenDuration{0};
 
-    // Timing & metrics
-    IClock::TimePoint segmentStartTime{};
-    std::chrono::milliseconds accumulatedTime{0};
-    bool timingActive = false;
-    std::string cachedTimestamp;
-
+    // Keystroke & telemetry state
     uint32_t correctKeystrokes = 0;
+    uint32_t incorrectKeystrokes = 0;
     uint32_t totalKeystrokes = 0;
 
-    void log(LogLevel lvl, std::string_view msg) const {
-        if (logger) {
-            logger->log(lvl, msg);
+    uint32_t lastRecordedSecond = 0;
+    uint32_t intervalKeystrokes = 0;
+    uint32_t intervalErrors = 0;
+    std::vector<TimelineSample> timeline;
+    std::map<char32_t, KeyStat> keyStatMap;
+
+    explicit Impl(EngineConfig cfg)
+        : config(std::move(cfg)), generator(config.modifiers) {
+        if (!config.clock) {
+            config.clock = std::make_shared<SteadyClock>();
         }
     }
 
-    [[nodiscard]] std::chrono::milliseconds elapsedMs() const noexcept {
-        if (!timingActive) {
-            return accumulatedTime;
+    [[nodiscard]] std::chrono::milliseconds elapsedDuration() const noexcept {
+        if (state == EngineState::Idle || state == EngineState::Ready || !timerStarted) {
+            return std::chrono::milliseconds{0};
         }
-        const auto now = clock->now();
-        const auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(now - segmentStartTime);
-        return accumulatedTime + std::max(delta, std::chrono::milliseconds{0});
+        if (state == EngineState::Finished || state == EngineState::Error) {
+            return frozenDuration;
+        }
+        const auto refNow = (state == EngineState::Paused) ? pauseStart : config.clock->now();
+        const auto raw = refNow - startTime - accumulatedPaused;
+        if (raw <= std::chrono::nanoseconds{0}) {
+            return std::chrono::milliseconds{0};
+        }
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(raw);
+        if (config.testMode.kind == TestModeKind::Time && config.testMode.duration.count() > 0) {
+            const auto limitMs = std::chrono::duration_cast<std::chrono::milliseconds>(config.testMode.duration);
+            if (ms > limitMs) {
+                ms = limitMs;
+            }
+        }
+        return ms;
     }
 
-    void flushTime() noexcept {
-        if (!timingActive) {
-            return;
+    [[nodiscard]] CharStats computeCharStats() const noexcept {
+        CharStats cs{};
+        if (words.empty()) {
+            return cs;
         }
-        const auto now = clock->now();
-        const auto delta = std::chrono::duration_cast<std::chrono::milliseconds>(now - segmentStartTime);
-        if (delta.count() > 0) {
-            accumulatedTime += delta;
+        const size_t limit = std::min(activeWordIndex + 1, words.size());
+        for (size_t i = 0; i < limit; ++i) {
+            const Word& w = words[i];
+            if (config.testMode.kind == TestModeKind::Zen) {
+                cs.correct += static_cast<uint32_t>(w.typed.size());
+                if (w.completed && i < activeWordIndex) {
+                    cs.correct += 1;
+                }
+                continue;
+            }
+
+            if (w.completed) {
+                if (w.isCorrect()) {
+                    cs.correct += static_cast<uint32_t>(w.target.size());
+                    if (i < activeWordIndex) {
+                        cs.correct += 1; // Space between completed correct word and next word
+                    }
+                } else {
+                    for (size_t j = 0; j < w.target.size(); ++j) {
+                        if (j < w.typed.size()) {
+                            if (w.typed[j] == w.target[j]) {
+                                cs.correct += 1;
+                            } else {
+                                cs.incorrect += 1;
+                            }
+                        } else {
+                            cs.missed += 1;
+                        }
+                    }
+                    if (w.typed.size() > w.target.size()) {
+                        cs.extra += static_cast<uint32_t>(w.typed.size() - w.target.size());
+                    }
+                }
+            } else {
+                // Active (in-progress) word
+                for (size_t j = 0; j < w.typed.size(); ++j) {
+                    if (j < w.target.size()) {
+                        if (w.typed[j] == w.target[j]) {
+                            cs.correct += 1;
+                        } else {
+                            cs.incorrect += 1;
+                        }
+                    } else {
+                        cs.extra += 1;
+                    }
+                }
+            }
         }
-        segmentStartTime = now;
+        return cs;
     }
 
-    [[nodiscard]] SessionStats computeStats() const {
-        const uint64_t completed = priorSegmentsChars + static_cast<uint64_t>(cursorIndex);
-        SessionStats s = computeSessionStats(correctKeystrokes, totalKeystrokes, completed, elapsedMs());
-        s.timestamp = cachedTimestamp;
+    [[nodiscard]] std::vector<KeyStat> buildKeyStatsVector() const {
+        std::vector<KeyStat> out;
+        out.reserve(keyStatMap.size());
+        for (const auto& [cp, stat] : keyStatMap) {
+            out.push_back(stat);
+        }
+        return out;
+    }
+
+    [[nodiscard]] SessionStats buildStats() const {
+        const auto dur = elapsedDuration();
+        const CharStats chars = computeCharStats();
+        SessionStats s = computeSessionStats(
+            chars,
+            correctKeystrokes,
+            totalKeystrokes,
+            dur,
+            timeline);
+        s.timestamp = currentUtcTimestamp();
+        s.timeline = timeline;
+        s.keyStats = buildKeyStatsVector();
         return s;
     }
 
-    void loadSegment(std::string newText) {
-        text = std::move(newText);
-        codepoints = utf8::decodeAll(text);
-        incorrectFlags.assign(codepoints.size(), 0u);
-        cursorIndex = 0;
+    void recordKeyLatency(char32_t cp, bool hit, double latencyMs) {
+        auto& ks = keyStatMap[cp];
+        ks.codepoint = cp;
+        if (hit) {
+            ks.hits += 1;
+        } else {
+            ks.misses += 1;
+        }
+        ks.totalLatencyMs += latencyMs;
     }
 
-    void autoSave(const SessionStats& finalStats) {
-        if (!autoSaveEnabled || !autoSaveRepo) {
+    void flushTimelineUpTo(std::chrono::milliseconds elapsed) {
+        if (!timerStarted) {
+            return;
+        }
+        const uint32_t currentSec = static_cast<uint32_t>(elapsed.count() / 1000);
+        if (currentSec <= lastRecordedSecond) {
+            return;
+        }
+
+        const CharStats chars = computeCharStats();
+        const double totalMinutes = static_cast<double>(elapsed.count()) / 60000.0;
+        const double cumWpm = totalMinutes > 0.0
+            ? (static_cast<double>(chars.correct) / 5.0) / totalMinutes
+            : 0.0;
+
+        for (uint32_t sec = lastRecordedSecond + 1; sec <= currentSec; ++sec) {
+            const bool isLatest = (sec == currentSec);
+            const uint32_t ks = isLatest ? intervalKeystrokes : 0u;
+            const uint32_t errs = isLatest ? intervalErrors : 0u;
+            const double burstRawWpm = (static_cast<double>(ks) / 5.0) * 60.0;
+            timeline.push_back(TimelineSample{
+                .second = sec,
+                .wpm = cumWpm,
+                .rawWpm = burstRawWpm,
+                .errors = errs,
+            });
+        }
+
+        lastRecordedSecond = currentSec;
+        intervalKeystrokes = 0;
+        intervalErrors = 0;
+    }
+
+    Result<void> appendFromProvider(bool applyModifiers, bool captureQuoteMeta) {
+        if (!config.contentProvider) {
+            return makeError(ErrorCode::InvalidArgument, "No content provider configured");
+        }
+        auto chunkRes = config.contentProvider->nextChunk();
+        if (!chunkRes) {
+            return std::unexpected(chunkRes.error());
+        }
+
+        auto rawWords = tokenizeWords(chunkRes->text, config.normalizer);
+        if (rawWords.empty()) {
+            return makeError(ErrorCode::EmptyContent, "Content provider returned empty normalized text");
+        }
+
+        if (captureQuoteMeta && !quote.has_value()) {
+            quote = chunkRes->quote;
+        }
+
+        std::vector<std::string> finalWords = applyModifiers
+            ? generator.transform(rawWords)
+            : std::move(rawWords);
+
+        words.reserve(words.size() + finalWords.size());
+        for (auto& w : finalWords) {
+            words.push_back(makeTargetWord(std::move(w)));
+        }
+        return {};
+    }
+
+    void maybeRefillForTimeMode() {
+        if (config.testMode.kind != TestModeKind::Time || !config.contentProvider) {
+            return;
+        }
+        const size_t remaining = (activeWordIndex < words.size()) ? (words.size() - activeWordIndex) : 0;
+        if (remaining >= 25) {
+            return;
+        }
+        if (config.contentProvider->isExhausted()) {
+            config.contentProvider->reset();
+        }
+        auto res = appendFromProvider(true, false);
+        if (!res) {
+            emitLog(config.logSink, LogLevel::Warn, "Time mode refill failed: " + res.error().message);
+        }
+    }
+
+    void persistSessionIfEnabled(const SessionStats& finalStats) {
+        if (!config.autoSaveEnabled || !config.autoSaveRepo) {
             return;
         }
         SessionData data{};
         data.timestamp = finalStats.timestamp;
-        data.mode = std::string(toString(mode));
-        data.totalChars = static_cast<int64_t>(finalStats.totalKeystrokes);
-        data.correctChars = static_cast<int64_t>(finalStats.correctKeystrokes);
+        data.mode = config.testMode.label();
+        data.correctChars = static_cast<int64_t>(finalStats.chars.correct);
+        data.incorrectChars = static_cast<int64_t>(finalStats.chars.incorrect);
+        data.extraChars = static_cast<int64_t>(finalStats.chars.extra);
+        data.missedChars = static_cast<int64_t>(finalStats.chars.missed);
         data.durationMs = finalStats.duration.count();
         data.wpm = finalStats.wpm;
         data.wpmRaw = finalStats.wpmRaw;
         data.accuracy = finalStats.accuracy;
+        data.consistency = finalStats.consistency;
 
-        const auto saved = autoSaveRepo->saveSession(data);
-        if (saved) {
-            log(LogLevel::Info, "Session auto-saved with ID: " + std::to_string(*saved));
-        } else {
-            log(LogLevel::Error, "Auto-save failed: " + saved.error().message);
+        auto saveRes = config.autoSaveRepo->saveSession(data);
+        if (!saveRes) {
+            emitLog(config.logSink, LogLevel::Warn, "Auto-save failed: " + saveRes.error().message);
         }
     }
 
-    void finishSession() {
-        flushTime();
-        timingActive = false;
-        state = EngineState::Idle;
-        stopCause = StopCause::Finished;
-        cachedTimestamp = currentUtcIsoTimestamp();
-        const SessionStats finalStats = computeStats();
-        log(LogLevel::Info, "Session completed");
-        autoSave(finalStats);
-        bus->emit(SegmentCompletedEvent{segmentIndex});
-        bus->emit(FinishedEvent{finalStats});
-        bus->emit(StoppedEvent{StopCause::Finished, finalStats});
-    }
+    void finishSession(FinishReason reason) {
+        const auto elapsed = elapsedDuration();
+        flushTimelineUpTo(elapsed);
+        frozenDuration = elapsed;
+        state = (reason == FinishReason::Error) ? EngineState::Error : EngineState::Finished;
+        finishReason = reason;
 
-    bool handleSegmentEnd() {
-        if (cursorIndex < codepoints.size()) {
-            return false;
+        const SessionStats finalStats = buildStats();
+        if (reason != FinishReason::Error && totalKeystrokes > 0) {
+            persistSessionIfEnabled(finalStats);
         }
-
-        if (continuousSegments && contentProvider) {
-            const size_t finishedIdx = segmentIndex;
-            auto nextRes = contentProvider->nextChunk();
-            if (nextRes && !nextRes->empty()) {
-                priorSegmentsChars += static_cast<uint64_t>(codepoints.size());
-                ++segmentIndex;
-                loadSegment(std::move(*nextRes));
-                bus->emit(SegmentCompletedEvent{finishedIdx});
-                return false;
-            }
-        }
-
-        finishSession();
-        return true;
+        bus->emit(FinishedEvent{reason, finalStats});
     }
 
     bool checkTimeout() {
-        if (timeout.count() <= 0 || state != EngineState::Running) {
+        if (state != EngineState::Running || !timerStarted) {
             return false;
         }
-        flushTime();
-        const auto limitMs = std::chrono::duration_cast<std::chrono::milliseconds>(timeout);
-        if (accumulatedTime >= limitMs) {
-            timingActive = false;
-            state = EngineState::Idle;
-            stopCause = StopCause::Timeout;
-            cachedTimestamp = currentUtcIsoTimestamp();
-            const SessionStats finalStats = computeStats();
-            log(LogLevel::Warning, "Session timed out");
-            autoSave(finalStats);
-            bus->emit(TimeoutEvent{finalStats});
-            bus->emit(StoppedEvent{StopCause::Timeout, finalStats});
+        if (config.testMode.kind != TestModeKind::Time || config.testMode.duration.count() <= 0) {
+            return false;
+        }
+        const auto elapsed = elapsedDuration();
+        flushTimelineUpTo(elapsed);
+        const auto limitMs = std::chrono::duration_cast<std::chrono::milliseconds>(config.testMode.duration);
+        if (elapsed >= limitMs) {
+            finishSession(FinishReason::TimedOut);
             return true;
         }
         return false;
     }
 
-    void resetSessionData() noexcept {
-        text.clear();
-        codepoints.clear();
-        incorrectFlags.clear();
-        cursorIndex = 0;
-        segmentIndex = 0;
-        priorSegmentsChars = 0;
-        accumulatedTime = std::chrono::milliseconds{0};
-        timingActive = false;
-        cachedTimestamp.clear();
+    void resetSessionData() {
+        words.clear();
+        activeWordIndex = 0;
+        activeCharIndex = 0;
+        quote.reset();
+        timerStarted = false;
+        accumulatedPaused = std::chrono::nanoseconds{0};
+        frozenDuration = std::chrono::milliseconds{0};
         correctKeystrokes = 0;
+        incorrectKeystrokes = 0;
         totalKeystrokes = 0;
+        lastRecordedSecond = 0;
+        intervalKeystrokes = 0;
+        intervalErrors = 0;
+        timeline.clear();
+        keyStatMap.clear();
     }
 };
 
@@ -301,189 +491,315 @@ Engine::Engine(Engine&&) noexcept = default;
 Engine& Engine::operator=(Engine&&) noexcept = default;
 
 Result<Engine> Engine::create(EngineConfig config) {
-    if (!config.contentProvider) {
-        return makeError(ErrorCode::InvalidArgument, "EngineConfig::contentProvider must not be null");
+    if (config.testMode.kind != TestModeKind::Zen && !config.contentProvider) {
+        return makeError(ErrorCode::InvalidArgument, "EngineConfig::contentProvider must not be null for non-Zen modes");
     }
-
-    auto impl = std::make_unique<Impl>();
-    impl->mode = config.mode;
-    impl->timeout = config.timeout;
-    impl->timerStart = config.timerStart;
-    impl->continuousSegments = config.continuousSegments;
-    impl->contentProvider = std::move(config.contentProvider);
-    impl->autoSaveRepo = std::move(config.autoSaveRepo);
-    impl->autoSaveEnabled = config.autoSaveEnabled;
-    impl->logger = std::move(config.logger);
-    impl->clock = config.clock ? std::move(config.clock) : SteadyClock::instance();
-
-    if (impl->logger) {
-        impl->contentProvider->setLogger(impl->logger);
-        if (impl->autoSaveRepo) {
-            impl->autoSaveRepo->setLogger(impl->logger);
-        }
+    if (config.testMode.kind == TestModeKind::Time && config.testMode.duration.count() <= 0) {
+        return makeError(ErrorCode::InvalidArgument, "Time mode requires a positive duration");
     }
-
+    if (config.testMode.kind == TestModeKind::Words && config.testMode.wordCount == 0) {
+        return makeError(ErrorCode::InvalidArgument, "Words mode requires a positive wordCount");
+    }
+    auto impl = std::make_unique<Impl>(std::move(config));
     return Engine(std::move(impl));
 }
 
 Result<void> Engine::start() {
-    if (!m_impl) {
-        return makeError(ErrorCode::InvalidState, "Engine is moved-from");
+    auto& d = *m_impl;
+    if (d.state == EngineState::Ready || d.state == EngineState::Running || d.state == EngineState::Paused) {
+        return makeError(ErrorCode::AlreadyRunning, "Engine session is already active");
     }
-    if (m_impl->state == EngineState::Running) {
-        m_impl->log(LogLevel::Warning, "Engine::start: already running");
-        return makeError(ErrorCode::AlreadyRunning, "Engine is already running");
+
+    d.resetSessionData();
+    d.generator.reset(d.config.modifiers);
+
+    if (d.config.testMode.kind == TestModeKind::Zen) {
+        d.words.push_back(Word{});
+    } else {
+        if (!d.config.contentProvider) {
+            d.state = EngineState::Error;
+            d.finishReason = FinishReason::Error;
+            const Error err{ErrorCode::InvalidArgument, "No content provider configured"};
+            d.bus->emit(ErrorEvent{err});
+            return std::unexpected(err);
+        }
+
+        if (d.config.contentProvider->isExhausted()) {
+            d.config.contentProvider->reset();
+        }
+
+        const bool applyMods = (d.config.testMode.kind == TestModeKind::Time ||
+                                d.config.testMode.kind == TestModeKind::Words);
+        const bool isQuote = (d.config.testMode.kind == TestModeKind::Quote);
+
+        const size_t targetCount = (d.config.testMode.kind == TestModeKind::Words)
+            ? d.config.testMode.wordCount
+            : (d.config.testMode.kind == TestModeKind::Time ? 60 : 1);
+
+        // Fetch initial batch (loop if provider returns smaller chunks than targetCount)
+        constexpr int kMaxFetches = 16;
+        int fetches = 0;
+        while (d.words.size() < targetCount && fetches < kMaxFetches) {
+            ++fetches;
+            auto res = d.appendFromProvider(applyMods, isQuote);
+            if (!res) {
+                if (d.words.empty()) {
+                    d.state = EngineState::Error;
+                    d.finishReason = FinishReason::Error;
+                    d.bus->emit(ErrorEvent{res.error()});
+                    return std::unexpected(res.error());
+                }
+                break;
+            }
+            if (isQuote) {
+                break;
+            }
+            if (d.config.contentProvider->isExhausted()) {
+                if (d.config.testMode.kind == TestModeKind::Time) {
+                    d.config.contentProvider->reset();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        if (d.config.testMode.kind == TestModeKind::Words && d.words.size() > d.config.testMode.wordCount) {
+            d.words.resize(d.config.testMode.wordCount);
+        }
     }
-    if (!m_impl->contentProvider) {
-        m_impl->state = EngineState::Error;
-        m_impl->stopCause = StopCause::Error;
-        const Error err{ErrorCode::EmptyContent, "No content provider attached"};
-        m_impl->log(LogLevel::Error, err.message);
-        m_impl->bus->emit(ErrorEvent{err});
+
+    if (d.words.empty()) {
+        d.state = EngineState::Error;
+        d.finishReason = FinishReason::Error;
+        const Error err{ErrorCode::EmptyContent, "No words available to start session"};
+        d.bus->emit(ErrorEvent{err});
         return std::unexpected(err);
     }
 
-    auto chunkRes = m_impl->contentProvider->nextChunk();
-    if (!chunkRes) {
-        m_impl->state = EngineState::Error;
-        m_impl->stopCause = StopCause::Error;
-        m_impl->log(LogLevel::Error, "Engine::start: " + chunkRes.error().message);
-        m_impl->bus->emit(ErrorEvent{chunkRes.error()});
-        return std::unexpected(chunkRes.error());
-    }
-    if (chunkRes->empty()) {
-        m_impl->state = EngineState::Error;
-        m_impl->stopCause = StopCause::Error;
-        const Error err{ErrorCode::EmptyContent, "Content provider returned empty text"};
-        m_impl->log(LogLevel::Error, err.message);
-        m_impl->bus->emit(ErrorEvent{err});
-        return std::unexpected(err);
-    }
-
-    m_impl->resetSessionData();
-    m_impl->loadSegment(std::move(*chunkRes));
-    m_impl->state = EngineState::Running;
-    m_impl->stopCause = StopCause::None;
-    m_impl->cachedTimestamp = currentUtcIsoTimestamp();
-
-    if (m_impl->timerStart == TimerStart::OnStart) {
-        m_impl->segmentStartTime = m_impl->clock->now();
-        m_impl->timingActive = true;
-    }
-
-    m_impl->log(LogLevel::Info, "Session started");
-    m_impl->bus->emit(StartedEvent{});
+    d.state = EngineState::Ready;
+    d.finishReason = FinishReason::None;
+    d.bus->emit(ReadyEvent{});
     return {};
 }
 
 Result<void> Engine::stop() {
-    if (!m_impl) {
-        return makeError(ErrorCode::InvalidState, "Engine is moved-from");
+    auto& d = *m_impl;
+    if (d.state == EngineState::Finished) {
+        return {};
     }
-    if (m_impl->state != EngineState::Running && m_impl->state != EngineState::Paused) {
-        if (m_impl->stopCause == StopCause::Finished || m_impl->stopCause == StopCause::Timeout) {
-            return {};
-        }
-        m_impl->log(LogLevel::Warning, "Engine::stop: not running");
-        return makeError(ErrorCode::NotRunning, "Engine is not running");
+    if (d.state != EngineState::Ready && d.state != EngineState::Running && d.state != EngineState::Paused) {
+        return makeError(ErrorCode::NotRunning, "Engine is not active");
     }
-
-    m_impl->flushTime();
-    m_impl->timingActive = false;
-    m_impl->state = EngineState::Idle;
-    m_impl->stopCause = StopCause::User;
-    m_impl->cachedTimestamp = currentUtcIsoTimestamp();
-    const SessionStats finalStats = m_impl->computeStats();
-    m_impl->log(LogLevel::Info, "Session stopped by user");
-    m_impl->autoSave(finalStats);
-    m_impl->bus->emit(StoppedEvent{StopCause::User, finalStats});
+    d.finishSession(FinishReason::Stopped);
     return {};
 }
 
 Result<void> Engine::pause() {
-    if (!m_impl) {
-        return makeError(ErrorCode::InvalidState, "Engine is moved-from");
-    }
-    if (m_impl->state != EngineState::Running) {
-        m_impl->log(LogLevel::Warning, "Engine::pause: not running");
+    auto& d = *m_impl;
+    if (d.state != EngineState::Running) {
         return makeError(ErrorCode::NotRunning, "Engine is not running");
     }
-
-    m_impl->flushTime();
-    m_impl->timingActive = false;
-    m_impl->state = EngineState::Paused;
-    m_impl->log(LogLevel::Info, "Session paused");
-    m_impl->bus->emit(PausedEvent{});
+    d.pauseStart = d.config.clock->now();
+    d.state = EngineState::Paused;
+    d.bus->emit(PausedEvent{});
     return {};
 }
 
 Result<void> Engine::resume() {
-    if (!m_impl) {
-        return makeError(ErrorCode::InvalidState, "Engine is moved-from");
-    }
-    if (m_impl->state != EngineState::Paused) {
-        m_impl->log(LogLevel::Warning, "Engine::resume: not paused");
+    auto& d = *m_impl;
+    if (d.state != EngineState::Paused) {
         return makeError(ErrorCode::NotRunning, "Engine is not paused");
     }
-
-    m_impl->state = EngineState::Running;
-    if (m_impl->timerStart == TimerStart::OnStart || m_impl->totalKeystrokes > 0) {
-        m_impl->segmentStartTime = m_impl->clock->now();
-        m_impl->timingActive = true;
-    }
-    m_impl->log(LogLevel::Info, "Session resumed");
-    m_impl->bus->emit(ResumedEvent{});
+    const auto now = d.config.clock->now();
+    d.accumulatedPaused += (now - d.pauseStart);
+    d.lastKeystrokeTime = now;
+    d.state = EngineState::Running;
+    d.bus->emit(ResumedEvent{});
     return {};
 }
 
 void Engine::reset() {
-    if (!m_impl) return;
-    m_impl->state = EngineState::Idle;
-    m_impl->stopCause = StopCause::None;
-    m_impl->resetSessionData();
-    m_impl->log(LogLevel::Info, "Session reset");
+    auto& d = *m_impl;
+    d.resetSessionData();
+    d.state = EngineState::Idle;
+    d.finishReason = FinishReason::None;
 }
 
 void Engine::tick() {
-    if (!m_impl || m_impl->state != EngineState::Running) return;
-    m_impl->flushTime();
-    (void)m_impl->checkTimeout();
+    auto& d = *m_impl;
+    if (d.state != EngineState::Running) {
+        return;
+    }
+    if (!d.checkTimeout()) {
+        d.flushTimelineUpTo(d.elapsedDuration());
+    }
 }
 
 void Engine::keyPress(char32_t codepoint) {
-    if (!m_impl || m_impl->state != EngineState::Running) return;
-
-    // Start clock on first keystroke if configured for OnFirstKey
-    if (!m_impl->timingActive && m_impl->timerStart == TimerStart::OnFirstKey) {
-        m_impl->segmentStartTime = m_impl->clock->now();
-        m_impl->timingActive = true;
+    auto& d = *m_impl;
+    if (d.state != EngineState::Ready && d.state != EngineState::Running) {
+        return;
+    }
+    if (codepoint < 0x20 || codepoint == 0x7F) {
+        return;
     }
 
-    if (m_impl->checkTimeout()) return;
-    if (m_impl->handleSegmentEnd()) return;
-
-    const size_t idx = m_impl->cursorIndex;
-    const char32_t expected = m_impl->codepoints[idx];
-    const bool correct = (codepoint == expected);
-
-    ++m_impl->totalKeystrokes;
-    if (correct) {
-        ++m_impl->correctKeystrokes;
-    } else if (idx < m_impl->incorrectFlags.size()) {
-        m_impl->incorrectFlags[idx] = 1u;
+    if (d.state == EngineState::Running && d.checkTimeout()) {
+        return;
     }
 
-    m_impl->bus->emit(KeystrokeEvent{
-        .typed = codepoint,
-        .expected = expected,
-        .index = idx,
-        .correct = correct,
-    });
+    // Space handling (word advance)
+    if (codepoint == U' ') {
+        if (d.state != EngineState::Running || d.activeWordIndex >= d.words.size()) {
+            return;
+        }
+        Word& active = d.words[d.activeWordIndex];
+        if (active.typed.empty()) {
+            return; // Ignore space at start of an untyped word
+        }
 
-    if (m_impl->mode == EngineMode::Flow || correct) {
-        ++m_impl->cursorIndex;
-        (void)m_impl->handleSegmentEnd();
+        if (d.config.testMode.kind == TestModeKind::Zen) {
+            active.completed = true;
+            d.totalKeystrokes += 1;
+            d.correctKeystrokes += 1;
+            d.intervalKeystrokes += 1;
+            d.bus->emit(WordCompletedEvent{d.activeWordIndex, true});
+
+            d.words.push_back(Word{});
+            d.activeWordIndex += 1;
+            d.activeCharIndex = 0;
+            d.flushTimelineUpTo(d.elapsedDuration());
+            return;
+        }
+
+        const bool wordOk = active.isCorrect();
+        if (d.config.stopOnError == StopOnError::Word && !wordOk) {
+            d.totalKeystrokes += 1;
+            d.incorrectKeystrokes += 1;
+            d.intervalKeystrokes += 1;
+            d.intervalErrors += 1;
+            d.flushTimelineUpTo(d.elapsedDuration());
+            return;
+        }
+
+        active.completed = true;
+        d.totalKeystrokes += 1;
+        d.intervalKeystrokes += 1;
+        if (wordOk) {
+            d.correctKeystrokes += 1;
+        } else {
+            d.incorrectKeystrokes += 1;
+            d.intervalErrors += 1;
+        }
+        d.bus->emit(WordCompletedEvent{d.activeWordIndex, wordOk});
+
+        if (d.activeWordIndex + 1 >= d.words.size()) {
+            if (d.config.testMode.kind == TestModeKind::Time) {
+                d.maybeRefillForTimeMode();
+            }
+            if (d.activeWordIndex + 1 >= d.words.size()) {
+                d.finishSession(FinishReason::Completed);
+                return;
+            }
+        }
+
+        d.activeWordIndex += 1;
+        d.activeCharIndex = 0;
+        d.maybeRefillForTimeMode();
+        d.flushTimelineUpTo(d.elapsedDuration());
+        return;
     }
+
+    // First printable keystroke transitions Ready -> Running and starts the clock.
+    const auto now = d.config.clock->now();
+    double latencyMs = 0.0;
+    if (d.state == EngineState::Ready) {
+        d.state = EngineState::Running;
+        d.timerStarted = true;
+        d.startTime = now;
+        d.lastKeystrokeTime = now;
+        d.bus->emit(StartedEvent{});
+    } else {
+        const auto deltaUs = std::chrono::duration_cast<std::chrono::microseconds>(now - d.lastKeystrokeTime).count();
+        latencyMs = deltaUs > 0 ? static_cast<double>(deltaUs) / 1000.0 : 0.0;
+        d.lastKeystrokeTime = now;
+    }
+
+    if (d.activeWordIndex >= d.words.size()) {
+        return;
+    }
+
+    Word& active = d.words[d.activeWordIndex];
+    const size_t pos = active.typed.size();
+
+    if (d.config.testMode.kind == TestModeKind::Zen) {
+        active.typed.push_back(codepoint);
+        utf8::appendCodepoint(codepoint, active.typedUtf8);
+        d.activeCharIndex = active.typed.size();
+        d.totalKeystrokes += 1;
+        d.correctKeystrokes += 1;
+        d.intervalKeystrokes += 1;
+        d.recordKeyLatency(codepoint, true, latencyMs);
+        d.bus->emit(KeystrokeEvent{codepoint, codepoint, d.activeWordIndex, pos, true, false});
+        d.flushTimelineUpTo(d.elapsedDuration());
+        return;
+    }
+
+    if (pos < active.target.size()) {
+        const char32_t expected = active.target[pos];
+        const bool isCorrect = (codepoint == expected);
+        d.totalKeystrokes += 1;
+        d.intervalKeystrokes += 1;
+        d.recordKeyLatency(expected, isCorrect, latencyMs);
+
+        if (isCorrect) {
+            d.correctKeystrokes += 1;
+            active.typed.push_back(codepoint);
+            utf8::appendCodepoint(codepoint, active.typedUtf8);
+            d.activeCharIndex = active.typed.size();
+        } else {
+            d.incorrectKeystrokes += 1;
+            d.intervalErrors += 1;
+            if (d.config.stopOnError != StopOnError::Letter) {
+                active.typed.push_back(codepoint);
+                utf8::appendCodepoint(codepoint, active.typedUtf8);
+                d.activeCharIndex = active.typed.size();
+            }
+        }
+
+        d.bus->emit(KeystrokeEvent{codepoint, expected, d.activeWordIndex, pos, isCorrect, false});
+    } else {
+        // Extra overflow character beyond target word length
+        const size_t extraCount = pos - active.target.size();
+        if (d.config.stopOnError == StopOnError::Letter) {
+            d.totalKeystrokes += 1;
+            d.incorrectKeystrokes += 1;
+            d.intervalKeystrokes += 1;
+            d.intervalErrors += 1;
+            d.bus->emit(KeystrokeEvent{codepoint, 0, d.activeWordIndex, pos, false, true});
+        } else if (extraCount < d.config.maxExtraChars) {
+            d.totalKeystrokes += 1;
+            d.incorrectKeystrokes += 1;
+            d.intervalKeystrokes += 1;
+            d.intervalErrors += 1;
+            active.typed.push_back(codepoint);
+            utf8::appendCodepoint(codepoint, active.typedUtf8);
+            d.activeCharIndex = active.typed.size();
+            d.bus->emit(KeystrokeEvent{codepoint, 0, d.activeWordIndex, pos, false, true});
+        }
+    }
+
+    // Auto-complete final word in Words and Quote modes when matched exactly.
+    if ((d.config.testMode.kind == TestModeKind::Words || d.config.testMode.kind == TestModeKind::Quote) &&
+        d.activeWordIndex + 1 == d.words.size() &&
+        active.isCorrect()) {
+        active.completed = true;
+        d.bus->emit(WordCompletedEvent{d.activeWordIndex, true});
+        d.finishSession(FinishReason::Completed);
+        return;
+    }
+
+    d.flushTimelineUpTo(d.elapsedDuration());
 }
 
 void Engine::keyPress(char ch) {
@@ -491,131 +807,177 @@ void Engine::keyPress(char ch) {
 }
 
 void Engine::keyPressUtf8(std::string_view utf8Char) {
-    if (utf8Char.empty()) return;
+    if (utf8Char.empty()) {
+        return;
+    }
     size_t offset = 0;
     const char32_t cp = utf8::decodeNext(utf8Char, offset);
-    if (cp != 0) {
-        keyPress(cp);
-    }
+    keyPress(cp);
 }
 
 void Engine::backspacePress() {
-    if (!m_impl || m_impl->state != EngineState::Running) return;
-    if (m_impl->mode != EngineMode::Flow) return;
-    if (m_impl->checkTimeout()) return;
-    if (m_impl->cursorIndex == 0) return;
-
-    --m_impl->cursorIndex;
-    const size_t idx = m_impl->cursorIndex;
-    bool erasedError = false;
-    if (m_impl->totalKeystrokes > 0) {
-        --m_impl->totalKeystrokes;
+    auto& d = *m_impl;
+    if (d.state != EngineState::Running || d.config.confidenceMode == ConfidenceMode::Max) {
+        return;
     }
-    if (idx < m_impl->incorrectFlags.size() && m_impl->incorrectFlags[idx] != 0) {
-        m_impl->incorrectFlags[idx] = 0u;
-        erasedError = true;
-    } else if (m_impl->correctKeystrokes > 0) {
-        --m_impl->correctKeystrokes;
+    if (d.checkTimeout() || d.activeWordIndex >= d.words.size()) {
+        return;
     }
 
-    m_impl->bus->emit(BackspaceEvent{
-        .newIndex = idx,
-        .erasedError = erasedError,
-    });
+    Word& active = d.words[d.activeWordIndex];
+    if (!active.typed.empty()) {
+        active.typed.pop_back();
+        rebuildTypedUtf8(active);
+        d.activeCharIndex = active.typed.size();
+        d.bus->emit(BackspaceEvent{d.activeWordIndex, d.activeCharIndex, false});
+        return;
+    }
+
+    // Backspace into previous word if ConfidenceMode::Off and previous word has error (or Zen mode)
+    if (d.activeWordIndex > 0 && d.config.confidenceMode == ConfidenceMode::Off) {
+        Word& prev = d.words[d.activeWordIndex - 1];
+        if (d.config.testMode.kind == TestModeKind::Zen || prev.hasError()) {
+            if (d.config.testMode.kind == TestModeKind::Zen && active.typed.empty()) {
+                d.words.pop_back();
+            }
+            d.activeWordIndex -= 1;
+            prev.completed = false;
+            d.activeCharIndex = prev.typed.size();
+            d.bus->emit(BackspaceEvent{d.activeWordIndex, d.activeCharIndex, false});
+        }
+    }
 }
 
-EngineState Engine::state() const noexcept { return m_impl ? m_impl->state : EngineState::Error; }
-StopCause Engine::stopCause() const noexcept { return m_impl ? m_impl->stopCause : StopCause::Error; }
+void Engine::backspaceWord() {
+    auto& d = *m_impl;
+    if (d.state != EngineState::Running || d.config.confidenceMode == ConfidenceMode::Max) {
+        return;
+    }
+    if (d.checkTimeout() || d.activeWordIndex >= d.words.size()) {
+        return;
+    }
 
-bool Engine::isRunning() const noexcept   { return m_impl && m_impl->state == EngineState::Running; }
-bool Engine::isPaused() const noexcept    { return m_impl && m_impl->state == EngineState::Paused; }
-bool Engine::isIdle() const noexcept      { return m_impl && m_impl->state == EngineState::Idle && m_impl->stopCause == StopCause::None; }
-bool Engine::isError() const noexcept     { return m_impl && m_impl->state == EngineState::Error; }
-bool Engine::isCompleted() const noexcept { return m_impl && m_impl->state == EngineState::Idle && m_impl->stopCause == StopCause::Finished; }
-bool Engine::isTimedOut() const noexcept  { return m_impl && m_impl->state == EngineState::Idle && m_impl->stopCause == StopCause::Timeout; }
-bool Engine::isStopped() const noexcept   { return m_impl && m_impl->state == EngineState::Idle && m_impl->stopCause == StopCause::User; }
-bool Engine::wasStopped() const noexcept  { return m_impl && m_impl->stopCause == StopCause::User; }
+    Word& active = d.words[d.activeWordIndex];
+    if (!active.typed.empty()) {
+        active.typed.clear();
+        active.typedUtf8.clear();
+        d.activeCharIndex = 0;
+        d.bus->emit(BackspaceEvent{d.activeWordIndex, 0, true});
+        return;
+    }
+
+    if (d.activeWordIndex > 0 && d.config.confidenceMode == ConfidenceMode::Off) {
+        Word& prev = d.words[d.activeWordIndex - 1];
+        if (d.config.testMode.kind == TestModeKind::Zen || prev.hasError()) {
+            if (d.config.testMode.kind == TestModeKind::Zen && active.typed.empty()) {
+                d.words.pop_back();
+            }
+            d.activeWordIndex -= 1;
+            prev.completed = false;
+            prev.typed.clear();
+            prev.typedUtf8.clear();
+            d.activeCharIndex = 0;
+            d.bus->emit(BackspaceEvent{d.activeWordIndex, 0, true});
+        }
+    }
+}
+
+EngineState Engine::state() const noexcept {
+    return m_impl->state;
+}
+
+FinishReason Engine::finishReason() const noexcept {
+    return m_impl->finishReason;
+}
+
+std::chrono::milliseconds Engine::remainingTime() const noexcept {
+    const auto& d = *m_impl;
+    if (d.config.testMode.kind != TestModeKind::Time || d.config.testMode.duration.count() <= 0) {
+        return std::chrono::milliseconds{0};
+    }
+    const auto limitMs = std::chrono::duration_cast<std::chrono::milliseconds>(d.config.testMode.duration);
+    const auto elapsed = d.elapsedDuration();
+    return elapsed < limitMs ? (limitMs - elapsed) : std::chrono::milliseconds{0};
+}
 
 SessionStats Engine::stats() const {
-    if (!m_impl) return {};
-    return m_impl->computeStats();
+    return m_impl->buildStats();
 }
 
 SnapshotView Engine::snapshotView() const {
-    if (!m_impl) return {};
-    const char32_t expected = (m_impl->cursorIndex < m_impl->codepoints.size())
-        ? m_impl->codepoints[m_impl->cursorIndex]
-        : 0;
+    const auto& d = *m_impl;
     return SnapshotView{
-        .text = m_impl->text,
-        .codepoints = m_impl->codepoints,
-        .incorrectFlags = m_impl->incorrectFlags,
-        .cursorIndex = m_impl->cursorIndex,
-        .expectedChar = expected,
-        .stats = m_impl->computeStats(),
-        .state = m_impl->state,
-        .stopCause = m_impl->stopCause,
+        .words = d.words,
+        .activeWordIndex = d.activeWordIndex,
+        .activeCharIndex = d.activeCharIndex,
+        .quote = d.quote,
+        .stats = d.buildStats(),
+        .state = d.state,
+        .finishReason = d.finishReason,
     };
 }
 
 Snapshot Engine::snapshot() const {
-    if (!m_impl) return {};
-    const auto v = snapshotView();
+    const auto& d = *m_impl;
     return Snapshot{
-        .text = std::string(v.text),
-        .codepoints = std::vector<char32_t>(v.codepoints.begin(), v.codepoints.end()),
-        .incorrectFlags = std::vector<uint8_t>(v.incorrectFlags.begin(), v.incorrectFlags.end()),
-        .cursorIndex = v.cursorIndex,
-        .expectedChar = v.expectedChar,
-        .stats = v.stats,
-        .state = v.state,
-        .stopCause = v.stopCause,
+        .words = d.words,
+        .activeWordIndex = d.activeWordIndex,
+        .activeCharIndex = d.activeCharIndex,
+        .quote = d.quote,
+        .stats = d.buildStats(),
+        .state = d.state,
+        .finishReason = d.finishReason,
     };
 }
 
-EngineMode Engine::mode() const noexcept { return m_impl ? m_impl->mode : EngineMode::Strict; }
-void Engine::setMode(EngineMode mode) noexcept { if (m_impl) m_impl->mode = mode; }
+const TestMode& Engine::testMode() const noexcept {
+    return m_impl->config.testMode;
+}
 
-std::chrono::seconds Engine::timeout() const noexcept { return m_impl ? m_impl->timeout : std::chrono::seconds{0}; }
-void Engine::setTimeout(std::chrono::seconds timeout) noexcept { if (m_impl) m_impl->timeout = timeout; }
+void Engine::setTestMode(TestMode mode) noexcept {
+    m_impl->config.testMode = mode;
+}
 
-TimerStart Engine::timerStart() const noexcept { return m_impl ? m_impl->timerStart : TimerStart::OnStart; }
-void Engine::setTimerStart(TimerStart ts) noexcept { if (m_impl) m_impl->timerStart = ts; }
+StopOnError Engine::stopOnError() const noexcept {
+    return m_impl->config.stopOnError;
+}
 
-bool Engine::continuousSegments() const noexcept { return m_impl && m_impl->continuousSegments; }
-void Engine::setContinuousSegments(bool enabled) noexcept { if (m_impl) m_impl->continuousSegments = enabled; }
+void Engine::setStopOnError(StopOnError policy) noexcept {
+    m_impl->config.stopOnError = policy;
+}
+
+ConfidenceMode Engine::confidenceMode() const noexcept {
+    return m_impl->config.confidenceMode;
+}
+
+void Engine::setConfidenceMode(ConfidenceMode mode) noexcept {
+    m_impl->config.confidenceMode = mode;
+}
+
+const TextModifiers& Engine::modifiers() const noexcept {
+    return m_impl->config.modifiers;
+}
+
+void Engine::setModifiers(TextModifiers modifiers) noexcept {
+    m_impl->config.modifiers = modifiers;
+}
 
 void Engine::setContentProvider(std::shared_ptr<IContentProvider> provider) {
-    if (!m_impl) return;
-    m_impl->contentProvider = std::move(provider);
-    if (m_impl->contentProvider && m_impl->logger) {
-        m_impl->contentProvider->setLogger(m_impl->logger);
-    }
+    m_impl->config.contentProvider = std::move(provider);
 }
 
 void Engine::setAutoSave(std::shared_ptr<IRepository> repo, bool enabled) {
-    if (!m_impl) return;
-    m_impl->autoSaveRepo = std::move(repo);
-    m_impl->autoSaveEnabled = enabled;
-    if (m_impl->autoSaveRepo && m_impl->logger) {
-        m_impl->autoSaveRepo->setLogger(m_impl->logger);
-    }
+    m_impl->config.autoSaveRepo = std::move(repo);
+    m_impl->config.autoSaveEnabled = enabled;
 }
 
-void Engine::setLogger(std::shared_ptr<ILogger> logger) {
-    if (!m_impl) return;
-    m_impl->logger = std::move(logger);
-    if (m_impl->contentProvider) {
-        m_impl->contentProvider->setLogger(m_impl->logger);
-    }
-    if (m_impl->autoSaveRepo) {
-        m_impl->autoSaveRepo->setLogger(m_impl->logger);
-    }
+void Engine::setLogSink(LogSink sink) {
+    m_impl->config.logSink = std::move(sink);
 }
 
 CallbackHandle Engine::onEvent(EventCallback callback) {
-    if (!m_impl || !callback) {
-        return {};
+    if (!callback) {
+        return CallbackHandle{};
     }
     const uint64_t id = m_impl->bus->subscribe(std::move(callback));
     return CallbackHandle(m_impl->bus, id);

@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <mutex>
-#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -18,9 +17,9 @@ namespace {
 
 class MemoryRepository final : public IRepository {
 public:
-    void setLogger(std::shared_ptr<ILogger> logger) override {
+    void setLogSink(LogSink sink) override {
         std::lock_guard lock(m_mutex);
-        m_logger = std::move(logger);
+        m_logSink = std::move(sink);
     }
 
     [[nodiscard]] Result<int64_t> saveSession(const SessionData& data) override {
@@ -126,7 +125,7 @@ private:
     mutable std::mutex m_mutex;
     int64_t m_nextId = 1;
     std::vector<SessionData> m_sessions;
-    std::shared_ptr<ILogger> m_logger;
+    LogSink m_logSink;
 };
 
 } // namespace

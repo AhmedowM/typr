@@ -6,7 +6,7 @@
 
 #include <typr/error.hpp>
 #include <typr/export.h>
-#include <typr/logger.hpp>
+#include <typr/log.hpp>
 #include <typr/stats.hpp>
 
 #include <cstdint>
@@ -29,8 +29,8 @@ class TYPR_API IRepository {
 public:
     virtual ~IRepository() = default;
 
-    /** @brief Attach or replace an optional diagnostic logger. */
-    virtual void setLogger(std::shared_ptr<ILogger> logger) = 0;
+    /** @brief Attach or replace an optional diagnostic log sink. */
+    virtual void setLogSink(LogSink sink) = 0;
 
     /**
      * @brief Persist a session record.
@@ -77,7 +77,7 @@ public:
     [[nodiscard]] virtual Result<void> clearAll() = 0;
 
     /**
-     * @brief Return the session with the highest accuracy-adjusted WPM.
+     * @brief Return the session with the highest net WPM.
      */
     [[nodiscard]] virtual Result<std::optional<SessionData>> getBestWpm() const = 0;
 
@@ -92,7 +92,7 @@ public:
     [[nodiscard]] virtual Result<double> getAverageWpm() const = 0;
 
     /**
-     * @brief Retrieve all sessions matching @p mode ("strict" or "flow"), most recent first.
+     * @brief Retrieve all sessions matching @p mode (e.g. "time:30", "words:25", "quote", "zen"), most recent first.
      */
     [[nodiscard]] virtual Result<std::vector<SessionData>> getSessionsByMode(std::string_view mode) const = 0;
 };
