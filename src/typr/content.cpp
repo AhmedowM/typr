@@ -1,4 +1,6 @@
 #include <typr/content.hpp>
+#include <typr/text_pipeline.hpp>
+#include <typr/utf8.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -147,6 +149,78 @@ private:
     LogSink m_logSink;
 };
 
+class WeakKeyProvider final : public IContentProvider {
+public:
+    WeakKeyProvider(std::shared_ptr<IContentProvider> base, std::vector<char32_t> targetKeys)
+        : m_base(std::move(base)), m_targetKeys(std::move(targetKeys)) {}
+
+    [[nodiscard]] Result<ContentChunk> nextChunk() override {
+        auto res = m_base->nextChunk();
+        if (!res || m_targetKeys.empty()) {
+            return res;
+        }
+        auto words = tokenizeWords(res->text);
+        if (words.empty()) {
+            return res;
+        }
+
+        std::vector<std::string> prioritized;
+        std::vector<std::string> fallback;
+        prioritized.reserve(words.size());
+
+        for (auto& w : words) {
+            bool matches = false;
+            size_t offset = 0;
+            while (offset < w.size()) {
+                const char32_t cp = utf8::decodeNext(w, offset);
+                const char32_t lower = (cp >= U'A' && cp <= U'Z') ? (cp + 32) : cp;
+                for (char32_t tk : m_targetKeys) {
+                    const char32_t tkLower = (tk >= U'A' && tk <= U'Z') ? (tk + 32) : tk;
+                    if (lower == tkLower) {
+                        matches = true;
+                        break;
+                    }
+                }
+                if (matches) break;
+            }
+            if (matches) {
+                prioritized.push_back(std::move(w));
+            } else {
+                fallback.push_back(std::move(w));
+            }
+        }
+
+        if (prioritized.empty()) {
+            return res;
+        }
+
+        // Fill primarily with matching weak-key words, topping up with fallback if small
+        std::string joined;
+        const size_t minNeeded = std::min<size_t>(words.size(), 30);
+        for (const auto& w : prioritized) {
+            if (!joined.empty()) joined.push_back(' ');
+            joined += w;
+        }
+        size_t count = prioritized.size();
+        for (const auto& w : fallback) {
+            if (count >= minNeeded) break;
+            if (!joined.empty()) joined.push_back(' ');
+            joined += w;
+            ++count;
+        }
+
+        return ContentChunk{std::move(joined), std::nullopt};
+    }
+
+    void reset() override { m_base->reset(); }
+    [[nodiscard]] bool isExhausted() const noexcept override { return m_base->isExhausted(); }
+    void setLogSink(LogSink sink) override { m_base->setLogSink(std::move(sink)); }
+
+private:
+    std::shared_ptr<IContentProvider> m_base;
+    std::vector<char32_t> m_targetKeys;
+};
+
 } // namespace
 
 std::string_view toString(ContentMode mode) noexcept {
@@ -196,6 +270,15 @@ Result<std::shared_ptr<IContentProvider>> makeSqliteContentProvider(
     (void)query;
     return makeError(ErrorCode::Unsupported, "SQLite support was disabled at build time (TYPR_ENABLE_SQLITE=OFF)");
 #endif
+}
+
+Result<std::shared_ptr<IContentProvider>> makeWeakKeyProvider(
+    std::shared_ptr<IContentProvider> base,
+    std::vector<char32_t> targetKeys) {
+    if (!base) {
+        return makeError(ErrorCode::InvalidArgument, "WeakKeyProvider base provider must not be null");
+    }
+    return std::make_shared<WeakKeyProvider>(std::move(base), std::move(targetKeys));
 }
 
 } // namespace typr

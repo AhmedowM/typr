@@ -95,6 +95,26 @@ public:
      * @brief Retrieve all sessions matching @p mode (e.g. "time:30", "words:25", "quote", "zen"), most recent first.
      */
     [[nodiscard]] virtual Result<std::vector<SessionData>> getSessionsByMode(std::string_view mode) const = 0;
+
+    /**
+     * @brief Return the session with the highest net WPM for a specific @p mode label.
+     */
+    [[nodiscard]] virtual Result<std::optional<SessionData>> getBestWpmByMode(std::string_view mode) const = 0;
+
+    /**
+     * @brief Accumulate per-codepoint hit/miss/latency stats into lifetime key analytics.
+     */
+    [[nodiscard]] virtual Result<void> recordKeyStats(std::span<const KeyStat> stats) = 0;
+
+    /**
+     * @brief Retrieve all persisted lifetime per-codepoint analytics, sorted by codepoint.
+     */
+    [[nodiscard]] virtual Result<std::vector<KeyStat>> getKeyStats() const = 0;
+
+    /**
+     * @brief Clear all persisted lifetime key analytics.
+     */
+    [[nodiscard]] virtual Result<void> clearKeyStats() = 0;
 };
 
 /**

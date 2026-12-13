@@ -87,6 +87,7 @@ typedef enum TyprFinishReason {
     TYPR_FINISH_COMPLETED,
     TYPR_FINISH_TIMED_OUT,
     TYPR_FINISH_STOPPED,
+    TYPR_FINISH_FAILED,
     TYPR_FINISH_ERROR
 } TyprFinishReason;
 
@@ -209,11 +210,19 @@ typedef struct TyprContentQuery {
 /** @brief Lightweight log callback signature. */
 typedef void (*TyprLogCallback)(TyprLogLevel level, const char* message, void* user_data);
 
+/** @brief Optional challenge rules that fail a session when breached. */
+typedef struct TyprSessionRules {
+    double min_wpm;      ///< Fail if net WPM drops below threshold after 3s grace period (0 = off).
+    double min_accuracy; ///< Fail if accuracy drops below threshold after 5 keystrokes (0 = off).
+    bool sudden_death;   ///< Fail immediately on first wrong keystroke (Master mode).
+} TyprSessionRules;
+
 /** @brief Configuration passed to @ref typr_engine_create(). */
 typedef struct TyprEngineConfig {
     TyprTestMode test_mode;                ///< Orthogonal test mode.
     TyprStopOnError stop_on_error;         ///< Error advancement policy.
     TyprConfidenceMode confidence_mode;    ///< Backspace restriction policy.
+    TyprSessionRules rules;                ///< Optional challenge fail rules.
     TyprTextModifiers modifiers;           ///< Punctuation / numbers modifiers.
     size_t max_extra_chars;                ///< Max overflow chars per word (0 = default 20).
     TyprContentProvider* content_provider; ///< Content provider (NULL allowed for Zen mode).
@@ -273,6 +282,7 @@ TYPR_API int64_t typr_repo_get_count(const TyprRepository* repo);
 TYPR_API bool typr_repo_delete_session(TyprRepository* repo, int64_t id);
 TYPR_API TyprErrorCode typr_repo_clear_all(TyprRepository* repo);
 TYPR_API bool typr_repo_get_best_wpm(const TyprRepository* repo, TyprSessionData* out_data);
+TYPR_API bool typr_repo_get_best_wpm_by_mode(const TyprRepository* repo, const char* mode, TyprSessionData* out_data);
 TYPR_API bool typr_repo_get_best_raw_wpm(const TyprRepository* repo, TyprSessionData* out_data);
 TYPR_API double typr_repo_get_average_wpm(const TyprRepository* repo);
 TYPR_API void typr_sessions_free(TyprSessionData* sessions);
@@ -307,6 +317,8 @@ TYPR_API void typr_engine_set_confidence_mode(TyprEngine* engine, TyprConfidence
 TYPR_API TyprConfidenceMode typr_engine_get_confidence_mode(const TyprEngine* engine);
 TYPR_API void typr_engine_set_modifiers(TyprEngine* engine, TyprTextModifiers modifiers);
 TYPR_API TyprTextModifiers typr_engine_get_modifiers(const TyprEngine* engine);
+TYPR_API void typr_engine_set_rules(TyprEngine* engine, TyprSessionRules rules);
+TYPR_API TyprSessionRules typr_engine_get_rules(const TyprEngine* engine);
 TYPR_API void typr_engine_set_content_provider(TyprEngine* engine, TyprContentProvider* provider);
 TYPR_API void typr_engine_set_auto_save(TyprEngine* engine, TyprRepository* repo, bool enabled);
 TYPR_API void typr_engine_set_log_callback(TyprEngine* engine, TyprLogCallback cb, void* user_data);

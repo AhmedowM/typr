@@ -439,10 +439,44 @@ struct Engine::Impl {
         finishReason = reason;
 
         const SessionStats finalStats = buildStats();
-        if (reason != FinishReason::Error && totalKeystrokes > 0) {
+        if (reason != FinishReason::Error && reason != FinishReason::Failed && totalKeystrokes > 0) {
             persistSessionIfEnabled(finalStats);
+            if (config.autoSaveEnabled && config.autoSaveRepo && !finalStats.keyStats.empty()) {
+                [[maybe_unused]] auto ksRes = config.autoSaveRepo->recordKeyStats(finalStats.keyStats);
+            }
         }
         bus->emit(FinishedEvent{reason, finalStats});
+    }
+
+    bool checkRulesViolation(bool keystrokeIncorrect) {
+        if (state != EngineState::Running || config.testMode.kind == TestModeKind::Zen) {
+            return false;
+        }
+        if (config.rules.suddenDeath && keystrokeIncorrect) {
+            finishSession(FinishReason::Failed);
+            return true;
+        }
+        if (config.rules.minAccuracy > 0.0 && totalKeystrokes >= 5) {
+            const double acc = (static_cast<double>(correctKeystrokes) /
+                                static_cast<double>(totalKeystrokes)) * 100.0;
+            if (acc < config.rules.minAccuracy) {
+                finishSession(FinishReason::Failed);
+                return true;
+            }
+        }
+        if (config.rules.minWpm > 0.0 && timerStarted) {
+            const auto elapsed = elapsedDuration();
+            if (elapsed.count() >= 3000) {
+                const CharStats cs = computeCharStats();
+                const double minutes = static_cast<double>(elapsed.count()) / 60000.0;
+                const double wpm = minutes > 0.0 ? (static_cast<double>(cs.correct) / 5.0) / minutes : 0.0;
+                if (wpm < config.rules.minWpm) {
+                    finishSession(FinishReason::Failed);
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     bool checkTimeout() {
@@ -632,6 +666,7 @@ void Engine::tick() {
     }
     if (!d.checkTimeout()) {
         d.flushTimelineUpTo(d.elapsedDuration());
+        (void)d.checkRulesViolation(false);
     }
 }
 
@@ -745,9 +780,11 @@ void Engine::keyPress(char32_t codepoint) {
         return;
     }
 
+    bool keystrokeWrong = false;
     if (pos < active.target.size()) {
         const char32_t expected = active.target[pos];
         const bool isCorrect = (codepoint == expected);
+        keystrokeWrong = !isCorrect;
         d.totalKeystrokes += 1;
         d.intervalKeystrokes += 1;
         d.recordKeyLatency(expected, isCorrect, latencyMs);
@@ -772,12 +809,14 @@ void Engine::keyPress(char32_t codepoint) {
         // Extra overflow character beyond target word length
         const size_t extraCount = pos - active.target.size();
         if (d.config.stopOnError == StopOnError::Letter) {
+            keystrokeWrong = true;
             d.totalKeystrokes += 1;
             d.incorrectKeystrokes += 1;
             d.intervalKeystrokes += 1;
             d.intervalErrors += 1;
             d.bus->emit(KeystrokeEvent{codepoint, 0, d.activeWordIndex, pos, false, true});
         } else if (extraCount < d.config.maxExtraChars) {
+            keystrokeWrong = true;
             d.totalKeystrokes += 1;
             d.incorrectKeystrokes += 1;
             d.intervalKeystrokes += 1;
@@ -787,6 +826,10 @@ void Engine::keyPress(char32_t codepoint) {
             d.activeCharIndex = active.typed.size();
             d.bus->emit(KeystrokeEvent{codepoint, 0, d.activeWordIndex, pos, false, true});
         }
+    }
+
+    if (d.checkRulesViolation(keystrokeWrong)) {
+        return;
     }
 
     // Auto-complete final word in Words and Quote modes when matched exactly.
@@ -960,6 +1003,14 @@ const TextModifiers& Engine::modifiers() const noexcept {
 
 void Engine::setModifiers(TextModifiers modifiers) noexcept {
     m_impl->config.modifiers = modifiers;
+}
+
+const SessionRules& Engine::rules() const noexcept {
+    return m_impl->config.rules;
+}
+
+void Engine::setRules(SessionRules rules) noexcept {
+    m_impl->config.rules = rules;
 }
 
 void Engine::setContentProvider(std::shared_ptr<IContentProvider> provider) {

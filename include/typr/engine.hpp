@@ -104,13 +104,25 @@ struct TYPR_API TestMode {
 };
 
 /**
+ * @brief Optional challenge rules that fail a session when breached.
+ */
+struct TYPR_API SessionRules {
+    double minWpm = 0.0;      ///< Fail if net WPM drops below threshold after 3s grace period (0 = disabled).
+    double minAccuracy = 0.0; ///< Fail if accuracy drops below threshold after 5 keystrokes (0 = disabled).
+    bool suddenDeath = false; ///< Fail immediately on the first mistyped character (Master mode).
+
+    [[nodiscard]] bool operator==(const SessionRules&) const = default;
+};
+
+/**
  * @brief Configuration parameters passed to @ref Engine::create().
  */
 struct TYPR_API EngineConfig {
-    TestMode testMode = TestMode::words(25);           ///< Orthogonal test mode (Time/Words/Quote/Zen).
-    StopOnError stopOnError = StopOnError::Off;        ///< Error advancement policy.
+    TestMode testMode = TestMode::words(25);             ///< Orthogonal test mode (Time/Words/Quote/Zen).
+    StopOnError stopOnError = StopOnError::Off;          ///< Error advancement policy.
     ConfidenceMode confidenceMode = ConfidenceMode::Off; ///< Backspace restriction policy.
-    TextModifiers modifiers{};                         ///< Punctuation / numbers generator flags.
+    SessionRules rules{};                                ///< Optional challenge fail rules.
+    TextModifiers modifiers{};                           ///< Punctuation / numbers generator flags.
     NormalizerOptions normalizer{};                    ///< Text normalization options.
     size_t maxExtraChars = 20;                         ///< Max overflow chars allowed per word.
     std::shared_ptr<IContentProvider> contentProvider; ///< Content source (required for Time/Words/Quote; optional for Zen).
@@ -256,6 +268,9 @@ public:
 
     [[nodiscard]] const TextModifiers& modifiers() const noexcept;
     void setModifiers(TextModifiers modifiers) noexcept;
+
+    [[nodiscard]] const SessionRules& rules() const noexcept;
+    void setRules(SessionRules rules) noexcept;
 
     void setContentProvider(std::shared_ptr<IContentProvider> provider);
     void setAutoSave(std::shared_ptr<IRepository> repo, bool enabled);

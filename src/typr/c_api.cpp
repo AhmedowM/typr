@@ -146,6 +146,7 @@ void copyStr(char* dst, size_t dstSize, std::string_view src) noexcept {
         case typr::FinishReason::Completed: return TYPR_FINISH_COMPLETED;
         case typr::FinishReason::TimedOut:  return TYPR_FINISH_TIMED_OUT;
         case typr::FinishReason::Stopped:   return TYPR_FINISH_STOPPED;
+        case typr::FinishReason::Failed:    return TYPR_FINISH_FAILED;
         case typr::FinishReason::Error:     return TYPR_FINISH_ERROR;
     }
     return TYPR_FINISH_NONE;
@@ -517,6 +518,15 @@ bool typr_repo_get_best_wpm(const TyprRepository* repo, TyprSessionData* out_dat
     return true;
 }
 
+bool typr_repo_get_best_wpm_by_mode(const TyprRepository* repo, const char* mode, TyprSessionData* out_data) {
+    clearLastError();
+    if (!repo || !repo->ptr || !mode || !out_data) return false;
+    auto res = repo->ptr->getBestWpmByMode(mode);
+    if (!res || !res->has_value()) return false;
+    *out_data = toCSessionData(**res);
+    return true;
+}
+
 bool typr_repo_get_best_raw_wpm(const TyprRepository* repo, TyprSessionData* out_data) {
     clearLastError();
     if (!repo || !repo->ptr || !out_data) return false;
@@ -550,6 +560,11 @@ TyprEngine* typr_engine_create(const TyprEngineConfig* config) {
     cfg.testMode = fromCTestMode(config->test_mode);
     cfg.stopOnError = fromCStopOnError(config->stop_on_error);
     cfg.confidenceMode = fromCConfidence(config->confidence_mode);
+    cfg.rules = typr::SessionRules{
+        config->rules.min_wpm,
+        config->rules.min_accuracy,
+        config->rules.sudden_death,
+    };
     cfg.modifiers = typr::TextModifiers{
         config->modifiers.punctuation,
         config->modifiers.numbers,
@@ -695,6 +710,22 @@ TyprTextModifiers typr_engine_get_modifiers(const TyprEngine* engine) {
     if (!engine) return TyprTextModifiers{};
     const auto& m = engine->engine.modifiers();
     return TyprTextModifiers{m.punctuation, m.numbers, m.seed};
+}
+
+void typr_engine_set_rules(TyprEngine* engine, TyprSessionRules rules) {
+    if (engine) {
+        engine->engine.setRules(typr::SessionRules{
+            rules.min_wpm,
+            rules.min_accuracy,
+            rules.sudden_death,
+        });
+    }
+}
+
+TyprSessionRules typr_engine_get_rules(const TyprEngine* engine) {
+    if (!engine) return TyprSessionRules{};
+    const auto& r = engine->engine.rules();
+    return TyprSessionRules{r.minWpm, r.minAccuracy, r.suddenDeath};
 }
 
 void typr_engine_set_content_provider(TyprEngine* engine, TyprContentProvider* provider) {

@@ -1,6 +1,7 @@
 #include <typr/repository.hpp>
 
 #include <algorithm>
+#include <map>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -121,10 +122,50 @@ public:
         return out;
     }
 
+    [[nodiscard]] Result<std::optional<SessionData>> getBestWpmByMode(std::string_view mode) const override {
+        std::lock_guard lock(m_mutex);
+        std::optional<SessionData> best;
+        for (const auto& s : m_sessions) {
+            if (s.mode == mode && (!best.has_value() || s.wpm > best->wpm)) {
+                best = s;
+            }
+        }
+        return best;
+    }
+
+    [[nodiscard]] Result<void> recordKeyStats(std::span<const KeyStat> stats) override {
+        std::lock_guard lock(m_mutex);
+        for (const auto& ks : stats) {
+            auto& entry = m_keyStats[ks.codepoint];
+            entry.codepoint = ks.codepoint;
+            entry.hits += ks.hits;
+            entry.misses += ks.misses;
+            entry.totalLatencyMs += ks.totalLatencyMs;
+        }
+        return {};
+    }
+
+    [[nodiscard]] Result<std::vector<KeyStat>> getKeyStats() const override {
+        std::lock_guard lock(m_mutex);
+        std::vector<KeyStat> out;
+        out.reserve(m_keyStats.size());
+        for (const auto& [cp, stat] : m_keyStats) {
+            out.push_back(stat);
+        }
+        return out;
+    }
+
+    [[nodiscard]] Result<void> clearKeyStats() override {
+        std::lock_guard lock(m_mutex);
+        m_keyStats.clear();
+        return {};
+    }
+
 private:
     mutable std::mutex m_mutex;
     int64_t m_nextId = 1;
     std::vector<SessionData> m_sessions;
+    std::map<char32_t, KeyStat> m_keyStats;
     LogSink m_logSink;
 };
 

@@ -37,6 +37,7 @@ enum class FinishReason {
     Completed, ///< All target words/quote were typed to completion.
     TimedOut,  ///< Session duration reached the configured @c Time limit.
     Stopped,   ///< Ended explicitly via @ref Engine::stop().
+    Failed,    ///< Ended because a @ref SessionRules threshold (minWpm/minAccuracy/suddenDeath) was breached.
     Error      ///< Aborted due to an unrecoverable error.
 };
 
@@ -64,6 +65,7 @@ enum class FinishReason {
         case FinishReason::Completed: return "completed";
         case FinishReason::TimedOut:  return "timed_out";
         case FinishReason::Stopped:   return "stopped";
+        case FinishReason::Failed:    return "failed";
         case FinishReason::Error:     return "error";
     }
     return "unknown";

@@ -32,6 +32,12 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_mode ON sessions(mode);
 CREATE INDEX IF NOT EXISTS idx_sessions_timestamp ON sessions(timestamp);
+CREATE TABLE IF NOT EXISTS key_stats (
+    codepoint INTEGER PRIMARY KEY,
+    hits INTEGER NOT NULL DEFAULT 0,
+    misses INTEGER NOT NULL DEFAULT 0,
+    total_latency_ms REAL NOT NULL DEFAULT 0.0
+);
 )sql";
 
 constexpr std::array<const char*, 4> kMigrations = {
@@ -228,6 +234,94 @@ public:
         auto& stmt = *stmtRes;
         sqlite3_bind_text(stmt.get(), 1, mode.data(), static_cast<int>(mode.size()), SQLITE_TRANSIENT);
         return collectRows(stmt.get());
+    }
+
+    [[nodiscard]] Result<std::optional<SessionData>> getBestWpmByMode(std::string_view mode) const override {
+        std::lock_guard lock(m_mutex);
+        const std::string sql = std::string("SELECT ") + kSelectCols +
+            " FROM sessions WHERE mode = ? ORDER BY wpm DESC LIMIT 1";
+
+        auto stmtRes = prepare(sql.c_str());
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        auto& stmt = *stmtRes;
+        sqlite3_bind_text(stmt.get(), 1, mode.data(), static_cast<int>(mode.size()), SQLITE_TRANSIENT);
+        const int rc = sqlite3_step(stmt.get());
+        if (rc == SQLITE_ROW) {
+            return std::optional<SessionData>{rowToSessionData(stmt.get())};
+        }
+        if (rc == SQLITE_DONE) {
+            return std::optional<SessionData>{std::nullopt};
+        }
+        return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+    }
+
+    [[nodiscard]] Result<void> recordKeyStats(std::span<const KeyStat> stats) override {
+        if (stats.empty()) return {};
+        std::lock_guard lock(m_mutex);
+
+        constexpr const char* sql =
+            "INSERT INTO key_stats (codepoint, hits, misses, total_latency_ms) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(codepoint) DO UPDATE SET "
+            "hits = hits + excluded.hits, "
+            "misses = misses + excluded.misses, "
+            "total_latency_ms = total_latency_ms + excluded.total_latency_ms";
+
+        sqlite3_exec(m_db.get(), "BEGIN IMMEDIATE;", nullptr, nullptr, nullptr);
+        auto stmtRes = prepare(sql);
+        if (!stmtRes) {
+            sqlite3_exec(m_db.get(), "ROLLBACK;", nullptr, nullptr, nullptr);
+            return std::unexpected(stmtRes.error());
+        }
+        auto& stmt = *stmtRes;
+
+        for (const auto& ks : stats) {
+            sqlite3_reset(stmt.get());
+            sqlite3_clear_bindings(stmt.get());
+            sqlite3_bind_int64(stmt.get(), 1, static_cast<sqlite3_int64>(ks.codepoint));
+            sqlite3_bind_int64(stmt.get(), 2, static_cast<sqlite3_int64>(ks.hits));
+            sqlite3_bind_int64(stmt.get(), 3, static_cast<sqlite3_int64>(ks.misses));
+            sqlite3_bind_double(stmt.get(), 4, ks.totalLatencyMs);
+            if (sqlite3_step(stmt.get()) != SQLITE_DONE) {
+                const std::string err = sqlite3_errmsg(m_db.get());
+                sqlite3_exec(m_db.get(), "ROLLBACK;", nullptr, nullptr, nullptr);
+                return makeError(ErrorCode::StorageFailed, err);
+            }
+        }
+
+        sqlite3_exec(m_db.get(), "COMMIT;", nullptr, nullptr, nullptr);
+        return {};
+    }
+
+    [[nodiscard]] Result<std::vector<KeyStat>> getKeyStats() const override {
+        std::lock_guard lock(m_mutex);
+        auto stmtRes = prepare("SELECT codepoint, hits, misses, total_latency_ms FROM key_stats ORDER BY codepoint ASC");
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+
+        std::vector<KeyStat> out;
+        int rc = SQLITE_OK;
+        while ((rc = sqlite3_step(stmtRes->get())) == SQLITE_ROW) {
+            KeyStat ks{};
+            ks.codepoint = static_cast<char32_t>(sqlite3_column_int64(stmtRes->get(), 0));
+            ks.hits = static_cast<uint32_t>(sqlite3_column_int64(stmtRes->get(), 1));
+            ks.misses = static_cast<uint32_t>(sqlite3_column_int64(stmtRes->get(), 2));
+            ks.totalLatencyMs = sqlite3_column_double(stmtRes->get(), 3);
+            out.push_back(ks);
+        }
+        if (rc != SQLITE_DONE) {
+            return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+        }
+        return out;
+    }
+
+    [[nodiscard]] Result<void> clearKeyStats() override {
+        std::lock_guard lock(m_mutex);
+        char* errMsg = nullptr;
+        if (sqlite3_exec(m_db.get(), "DELETE FROM key_stats", nullptr, nullptr, &errMsg) != SQLITE_OK) {
+            const std::string msg = errMsg ? errMsg : sqlite3_errmsg(m_db.get());
+            if (errMsg) sqlite3_free(errMsg);
+            return makeError(ErrorCode::StorageFailed, msg);
+        }
+        return {};
     }
 
 private:

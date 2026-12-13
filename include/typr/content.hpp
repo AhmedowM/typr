@@ -122,4 +122,14 @@ public:
     std::string dbPath,
     ContentQuery query = {});
 
+/**
+ * @brief Wrap a base @ref IContentProvider to prioritize words containing target weak codepoints.
+ * @param base       Underlying word provider (must be non-null).
+ * @param targetKeys Codepoints to prioritize (e.g. lowest-accuracy keys from @ref IRepository::getKeyStats()).
+ * @return Shared pointer to the weak-key drill provider, or @ref ErrorCode::InvalidArgument if @p base is null.
+ */
+[[nodiscard]] TYPR_API Result<std::shared_ptr<IContentProvider>> makeWeakKeyProvider(
+    std::shared_ptr<IContentProvider> base,
+    std::vector<char32_t> targetKeys);
+
 } // namespace typr
