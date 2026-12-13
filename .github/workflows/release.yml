@@ -16,16 +16,22 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DTYPR_BUILD_TESTS=ON -DTYPR_BUILD_EXAMPLES=OFF
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          -DTYPR_BUILD_TESTS=ON
+          -DTYPR_BUILD_EXAMPLES=OFF
+          -DTYPR_DOWNLOAD_CONTENT_DB=OFF
 
       - name: Build
         run: cmake --build build --config ${{ matrix.config }}
 
       - name: Test
-        working-directory: build
-        run: ctest --output-on-failure -C ${{ matrix.config }}
+        run: ctest --test-dir build --output-on-failure -C ${{ matrix.config }}
 
       - name: Package
         run: cmake --build build --config ${{ matrix.config }} --target package
@@ -38,6 +44,24 @@ jobs:
             build/typr-*.tar.gz
             build/typr-*.zip
           if-no-files-found: warn
+
+  verify-lite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure & Test Lite Build
+        run: >
+          cmake -B build-lite
+          -DCMAKE_BUILD_TYPE=Release
+          -DTYPR_BUILD_TUI=OFF
+          -DTYPR_ENABLE_SQLITE=OFF
+          -DTYPR_NO_EXCEPTIONS=ON
+          -DTYPR_BUILD_TESTS=ON &&
+          cmake --build build-lite &&
+          ctest --test-dir build-lite --output-on-failure
 
   build-db:
     needs: build
@@ -66,7 +90,7 @@ jobs:
             words.db
 
   release:
-    needs: [build, build-db]
+    needs: [build, verify-lite, build-db]
     runs-on: ubuntu-latest
     permissions:
       contents: write
