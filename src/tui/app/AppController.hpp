@@ -2,9 +2,8 @@
 
 #include "ContentLocator.hpp"
 #include "../engine/EngineBridge.hpp"
-#include "../ui/components/ContentSelector.hpp"
-#include "../ui/screens/MainScreen.hpp"
 #include "../ui/screens/TypingScreen.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/screen_interactive.hpp>
 #include <atomic>
@@ -17,8 +16,7 @@ namespace typr {
 class Storage;
 
 enum class ScreenType {
-    Main,
-    Typing,
+    Typing = 0,
     Results,
     History,
     Stats,
@@ -40,15 +38,15 @@ private:
     void tickLoop();
     void startDownloadIfNeeded(const ContentPaths& paths);
     void applyProviderSelection();
+    void restartSession();
 
     ftxui::ScreenInteractive& m_screen;
     EngineBridge m_engine;
     Storage* m_storage;
 
-    int m_activeTab = 0;
+    int m_activeTab = 0; // Monkeytype-instant: starts directly on ScreenType::Typing
     ftxui::Component m_root;
 
-    ftxui::Component m_mainScreen;
     ftxui::Component m_typingScreen;
     ftxui::Component m_resultsScreen;
     ftxui::Component m_historyScreen;
@@ -56,19 +54,19 @@ private:
     ftxui::Component m_infoScreen;
 
     std::shared_ptr<ui::TypingScreenState> m_typingState;
-    std::shared_ptr<ui::ContentSelectorState> m_contentState;
 
     ContentPaths m_contentPaths;
+    size_t m_contentTypeIndex = 1; // 0=Sentences, 1=CommonWords, 2=RandomWords
 
     std::vector<CallbackHandle> m_engineHandles;
 
     std::thread m_tickThread;
     std::atomic<bool> m_tickRunning{true};
+    std::atomic<bool> m_engineActive{false};
+    std::atomic<bool> m_tickPending{false};
 
     std::thread m_downloadThread;
     std::atomic<bool> m_downloadRunning{false};
-
-    std::atomic<ScreenType> m_pendingNav{ScreenType::Main};
 };
 
-}
+} // namespace typr

@@ -1,15 +1,17 @@
 #include "ResultsScreen.hpp"
-#include "../Format.hpp"
 #include "../BigText.hpp"
+#include "../Format.hpp"
 #include "../Theme.hpp"
-#include "../components/StatBox.hpp"
+#include "../components/SettingsBar.hpp"
+#include "../components/WpmGraph.hpp"
 #include "../../engine/EngineBridge.hpp"
 #include "../../storage/Storage.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/terminal.hpp>
 #include <algorithm>
-#include <array>
 #include <functional>
 #include <string>
 #include <vector>
@@ -18,22 +20,28 @@ namespace typr::ui {
 
 namespace {
 
-[[nodiscard]] std::string buildSparkline(const std::vector<TimelineSample>& timeline) {
-    if (timeline.size() < 2) {
-        return "";
+[[nodiscard]] std::string formatWeakestKeys(const std::vector<KeyStat>& keyStats) {
+    std::vector<KeyStat> withMisses;
+    for (const auto& ks : keyStats) {
+        if (ks.misses > 0 && ks.codepoint >= 0x21 && ks.codepoint < 0x7F) {
+            withMisses.push_back(ks);
+        }
     }
-    static constexpr std::array<const char*, 8> kBars = {
-        "\u2581", "\u2582", "\u2583", "\u2584", "\u2585", "\u2586", "\u2587", "\u2588"
-    };
-    double maxWpm = 1.0;
-    for (const auto& s : timeline) {
-        maxWpm = std::max(maxWpm, s.wpm);
+    if (withMisses.empty()) {
+        return "none (clean!)";
     }
+    std::ranges::sort(withMisses, [](const KeyStat& a, const KeyStat& b) {
+        if (a.accuracy() != b.accuracy()) return a.accuracy() < b.accuracy();
+        return a.misses > b.misses;
+    });
+
     std::string out;
-    for (const auto& s : timeline) {
-        const double ratio = std::clamp(s.wpm / maxWpm, 0.0, 1.0);
-        const size_t idx = std::min<size_t>(kBars.size() - 1, static_cast<size_t>(ratio * 7.99));
-        out += kBars[idx];
+    const size_t take = std::min<size_t>(3, withMisses.size());
+    for (size_t i = 0; i < take; ++i) {
+        if (i > 0) out += "  ";
+        std::string glyph;
+        utf8::appendCodepoint(withMisses[i].codepoint, glyph);
+        out += glyph + "(" + std::to_string(static_cast<int>(withMisses[i].accuracy())) + "%)";
     }
     return out;
 }
@@ -50,107 +58,116 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
     auto onNext = callbacks.onNext;
     auto onMain = callbacks.onMain;
 
-    auto isNewBest = std::make_shared<bool>(false);
-    {
-        auto stats = engine.stats();
-        auto bestRes = storage.repo().getBestWpm();
-        *isNewBest = !bestRes || !bestRes->has_value() || stats.wpm > (*bestRes)->wpm;
-    }
-
-    auto renderer = Renderer(std::function<Element(bool)>([enginePtr, storagePtr, isNewBest](bool) {
-        auto snap = enginePtr->getSnapshot();
+    auto renderer = Renderer(std::function<Element(bool)>([enginePtr, storagePtr](bool) {
+        const auto& th = activeTheme();
+        const LayoutTier tier = detectLayoutTier();
+        const auto snap = enginePtr->engine().snapshotView();
         const auto& stats = snap.stats;
-        const bool completed = (snap.finishReason == FinishReason::Completed);
-        const bool timedOut = (snap.finishReason == FinishReason::TimedOut);
+        const auto& tm = enginePtr->engine().testMode();
 
-        const std::string title = completed ? "completed" : (timedOut ? "time up" : "stopped");
-        auto headerElem = BigText::render(
-            title,
-            completed ? SUCCESS_GREEN : TIMEOUT_RED,
-            true
-        );
+        TopChromeState chrome{};
+        chrome.activeTab = 1;
+        chrome.testMode = tm;
+        chrome.showConfigStrip = false;
 
-        Elements leftCol;
-        if (*isNewBest) {
-            leftCol.push_back(text("  NEW PERSONAL BEST!  ") | color(PB_ORANGE) | bold | center);
+        // Check if personal best
+        bool isPB = false;
+        if (auto bestRes = storagePtr->repo().getBestWpm(); bestRes && bestRes->has_value()) {
+            isPB = stats.wpm >= (*bestRes)->wpm && stats.wpm > 0.0;
+        } else {
+            isPB = stats.wpm > 0.0;
         }
 
-        const auto timeStr = formatDuration(stats.duration);
+        const std::string wpmStr = std::to_string(static_cast<int>(stats.wpm));
+        const std::string accStr = std::to_string(static_cast<int>(stats.accuracy)) + "%";
+
+        Element heroCol;
+        if (tier == LayoutTier::Compact) {
+            heroCol = hbox(Elements{
+                text("wpm ") | color(th.sub),
+                text(wpmStr) | bold | color(th.accent),
+                text("   acc ") | color(th.sub),
+                text(accStr) | bold | color(th.accent),
+                isPB ? (text("   ★ PB") | bold | color(th.accent)) : emptyElement(),
+            }) | center;
+        } else {
+            Elements heroItems;
+            if (isPB) {
+                heroItems.push_back(text("★ new personal best") | bold | color(th.accent));
+            }
+            heroItems.push_back(text("wpm") | color(th.sub));
+            heroItems.push_back(BigText::render(wpmStr, th.accent, true, false));
+            heroItems.push_back(text("acc") | color(th.sub));
+            heroItems.push_back(BigText::render(accStr, th.accent, true, false));
+            heroCol = vbox(std::move(heroItems)) | size(WIDTH, GREATER_THAN, 18);
+        }
+
+        std::vector<WpmGraphPoint> graphPts;
+        graphPts.reserve(stats.timeline.size());
+        for (const auto& s : stats.timeline) {
+            graphPts.push_back(WpmGraphPoint{s.wpm, s.rawWpm, s.errors});
+        }
+
+        const int termW = Terminal::Size().dimx;
+        const int graphCols = (tier == LayoutTier::Compact)
+            ? std::clamp(termW - 10, 24, 60)
+            : std::clamp(termW - 34, 30, 72);
+        const int graphRows = (tier == LayoutTier::Compact) ? 5 : 8;
+
+        auto graphElem = renderWpmGraph(graphPts, "wpm timeline", true, graphCols, graphRows) | flex;
+
+        Element mainArea = (tier == LayoutTier::Compact)
+            ? vbox(Elements{std::move(heroCol), text(""), std::move(graphElem)})
+            : hbox(Elements{std::move(heroCol), text("   "), std::move(graphElem) | vcenter});
+
+        auto metaCell = [&](const std::string& label, const std::string& val, Color valColor) {
+            return vbox(Elements{
+                text(label) | color(th.sub),
+                text(val) | bold | color(valColor),
+            }) | flex;
+        };
+
         const std::string charsStr =
             std::to_string(stats.chars.correct) + "/" +
             std::to_string(stats.chars.incorrect) + "/" +
             std::to_string(stats.chars.extra) + "/" +
             std::to_string(stats.chars.missed);
 
-        auto statsGrid = gridbox({
-            {
-                StatBoxElement("WPM", std::to_string(static_cast<int>(stats.wpm))),
-                StatBoxElement("ACCURACY", std::to_string(static_cast<int>(stats.accuracy)) + "%"),
-                StatBoxElement("CONSISTENCY", std::to_string(static_cast<int>(stats.consistency)) + "%"),
-            },
-            {
-                StatBoxElement("RAW WPM", std::to_string(static_cast<int>(stats.wpmRaw))),
-                StatBoxElement("TIME", timeStr),
-                StatBoxElement("CHARS (C/I/E/M)", charsStr),
-            },
+        auto metaRow = hbox(Elements{
+            metaCell("test type", tm.label(), th.text),
+            metaCell("raw", std::to_string(static_cast<int>(stats.wpmRaw)), th.text),
+            metaCell("characters", charsStr, th.text),
+            metaCell("consistency", std::to_string(static_cast<int>(stats.consistency)) + "%", th.text),
+            metaCell("time", formatDuration(stats.duration), th.text),
+            metaCell("weakest keys", formatWeakestKeys(stats.keyStats), th.error),
         });
 
-        leftCol.push_back(statsGrid | yflex);
-
-        const std::string spark = buildSparkline(stats.timeline);
-        if (!spark.empty()) {
-            leftCol.push_back(hbox(Elements{
-                text("WPM Trend: ") | dim,
-                text(spark) | color(ACCENT_CYAN),
-            }) | center);
-        }
-
-        auto leftPanel = vbox(std::move(leftCol)) | size(WIDTH, GREATER_THAN, 56);
-
-        auto recentRes = storagePtr->repo().getRecent(5);
-        auto recent = recentRes ? std::move(*recentRes) : std::vector<SessionData>{};
-        Elements historyItems;
-        for (const auto& s : recent) {
-            std::string line = s.mode + "  " +
-                std::to_string(static_cast<int>(s.wpm)) + " WPM  " +
-                std::to_string(static_cast<int>(s.accuracy)) + "%  " +
-                formatDuration(std::chrono::milliseconds{s.durationMs});
-            historyItems.push_back(text(line));
-        }
-        if (historyItems.empty()) {
-            historyItems.push_back(text("  (no sessions yet)") | dim | center);
-        }
-
-        auto rightPanel = vbox(Elements{
-            text("Recent History") | color(PB_ORANGE) | bold | center,
-            separator(),
-            vbox(std::move(historyItems)) | flex,
-        }) | borderRounded;
-
-        return vbox(Elements{
+        return applyThemeBg(vbox(Elements{
             contain(vbox(Elements{
-                headerElem,
-                separator(),
-                hbox(Elements{
-                    leftPanel | flex_grow_factor(2),
-                    rightPanel | flex_grow_factor(1),
-                }) | size(HEIGHT, LESS_THAN, 12) | flex,
+                renderTopChrome(chrome),
+                filler(),
+                std::move(mainArea),
+                text(""),
+                separator() | color(th.panel),
+                text(""),
+                std::move(metaRow),
+                filler(),
             }) | flex),
-            footer({"Ctrl+R: Restart", "Ctrl+N: Next", "Esc: Menu"}),
-        });
+            footer({"Tab: restart", "Enter: next", "F2: history", "F3: stats", "Esc: type"}),
+        }) | flex);
     }));
 
     return renderer | CatchEvent(std::function<bool(Event)>([onRestart, onNext, onMain](Event event) {
-        if (event == Event::Escape || event == Event::CtrlG) {
-            if (onMain) onMain();
-            return true;
-        }
-        if (event == Event::CtrlR) {
+        if (event == Event::Tab || event == Event::CtrlR) {
             if (onRestart) onRestart();
             return true;
         }
-        if (event == Event::CtrlN) {
+        if (event == Event::Return || event == Event::CtrlN) {
             if (onNext) onNext();
+            return true;
+        }
+        if (event == Event::Escape) {
+            if (onMain) onMain();
             return true;
         }
         return false;

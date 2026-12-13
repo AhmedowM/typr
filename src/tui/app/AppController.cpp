@@ -1,18 +1,28 @@
 #include "AppController.hpp"
 #include "Paths.hpp"
-#include "storage/Storage.hpp"
-#include "ui/Theme.hpp"
-#include "ui/screens/ResultsScreen.hpp"
-#include "ui/screens/HistoryScreen.hpp"
-#include "ui/screens/StatsScreen.hpp"
-#include "ui/screens/InfoScreen.hpp"
+#include "../engine/ContentSource.hpp"
+#include "../storage/Storage.hpp"
+#include "../ui/Theme.hpp"
+#include "../ui/screens/HistoryScreen.hpp"
+#include "../ui/screens/InfoScreen.hpp"
+#include "../ui/screens/ResultsScreen.hpp"
+#include "../ui/screens/StatsScreen.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
-#include <ftxui/dom/elements.hpp>
-#include <functional>
+#include <array>
 #include <chrono>
+#include <functional>
 
 namespace typr {
+
+namespace {
+constexpr std::array<ContentType, 3> kContentCycle = {
+    ContentType::Sentences,
+    ContentType::CommonWords,
+    ContentType::RandomWords,
+};
+} // namespace
 
 void AppController::startDownloadIfNeeded(const ContentPaths& paths) {
     if (m_downloadRunning.load()) return;
@@ -22,141 +32,181 @@ void AppController::startDownloadIfNeeded(const ContentPaths& paths) {
     auto sDest = paths.sentencesDb;
     auto wDest = paths.wordsDb;
 
-    m_contentState->downloadState = DownloadState::Downloading;
-
     m_downloadRunning = true;
     if (m_downloadThread.joinable()) {
         m_downloadThread.join();
     }
     m_downloadThread = std::thread([this, sentencesUrl, wordsUrl, sDest, wDest] {
-        bool sOk = ContentLocator::download(sentencesUrl, sDest);
-        bool wOk = ContentLocator::download(wordsUrl, wDest);
-
+        const bool sOk = ContentLocator::download(sentencesUrl, sDest);
+        const bool wOk = ContentLocator::download(wordsUrl, wDest);
         if (sOk && wOk) {
-            m_contentPaths.found = true;
-            m_contentPaths.sentencesDb = sDest;
-            m_contentPaths.wordsDb = wDest;
-            m_contentState->downloadState = DownloadState::Ready;
-            applyProviderSelection();
-        } else {
-            m_contentState->downloadState = DownloadState::Failed;
+            m_screen.Post([this, sDest, wDest] {
+                m_contentPaths.found = true;
+                m_contentPaths.sentencesDb = sDest;
+                m_contentPaths.wordsDb = wDest;
+                applyProviderSelection();
+                if (m_engine.engine().state() != EngineState::Running) {
+                    restartSession();
+                }
+            });
         }
-
         m_downloadRunning = false;
     });
 }
 
 void AppController::applyProviderSelection() {
-    auto& st = *m_contentState;
-    if (!m_contentPaths.found) return;
-
-    int builtins = (int)st.builtinTypes.size();
-    if (st.selectedIndex < builtins) {
-        auto type = st.builtinTypes[st.selectedIndex];
-        m_engine.setContentProvider(
-            ContentSource::makeProvider(type, m_contentPaths.sentencesDb, m_contentPaths.wordsDb));
-    } else {
-        int fileIdx = st.selectedIndex - builtins;
-        if (fileIdx < (int)st.filePaths.size()) {
-            m_engine.setContentProvider(
-                ContentSource::makeProvider(ContentType::File,
-                     m_contentPaths.sentencesDb, m_contentPaths.wordsDb,
-                     st.filePaths[fileIdx]));
-        }
+    const auto modeKind = m_engine.engine().testMode().kind;
+    if (modeKind == TestModeKind::Zen) {
+        m_typingState->contentLabel = "zen";
+        return;
     }
+
+    const ContentType effectiveType = (modeKind == TestModeKind::Quote)
+        ? ContentType::Sentences
+        : kContentCycle[m_contentTypeIndex % kContentCycle.size()];
+
+    m_typingState->contentLabel = std::string(ContentSource::label(effectiveType));
+
+    if (!m_contentPaths.found) {
+        m_engine.setContentProvider(ContentSource::makeProvider());
+        return;
+    }
+
+    const size_t limit = (modeKind == TestModeKind::Quote) ? 1 : 0;
+    m_engine.setContentProvider(ContentSource::makeProvider(
+        effectiveType,
+        m_contentPaths.sentencesDb,
+        m_contentPaths.wordsDb,
+        {},
+        limit));
+}
+
+void AppController::restartSession() {
+    m_engine.reset();
+    applyProviderSelection();
+    m_engine.start();
+    m_engineActive.store(false, std::memory_order_release);
 }
 
 AppController::AppController(ftxui::ScreenInteractive& screen, Storage& storage)
     : m_screen(screen)
     , m_engine(TestMode::time(std::chrono::seconds{30}), StopOnError::Off)
-    , m_storage(&storage)
-{
+    , m_storage(&storage) {
+
     using namespace ftxui;
     using namespace ui;
 
     m_typingState = std::make_shared<TypingScreenState>();
-    m_typingState->navigateToMain = [this] { navigateTo(ScreenType::Main); };
-    m_typingState->navigateToResults = [this] { navigateTo(ScreenType::Results); };
+    m_typingState->onRestart = [this] { restartSession(); };
+    m_typingState->onQuit = [this] { m_screen.Exit(); };
 
-    m_contentState = std::make_shared<ContentSelectorState>();
+    m_typingState->onCycleMode = [this] {
+        const auto cur = m_engine.engine().testMode().kind;
+        TestMode next = TestMode::time(std::chrono::seconds{30});
+        switch (cur) {
+            case TestModeKind::Time:  next = TestMode::words(25); break;
+            case TestModeKind::Words: next = TestMode::quote(); break;
+            case TestModeKind::Quote: next = TestMode::zen(); break;
+            case TestModeKind::Zen:   next = TestMode::time(std::chrono::seconds{30}); break;
+        }
+        m_engine.engine().setTestMode(next);
+        restartSession();
+    };
+
+    m_typingState->onCycleSubOption = [this] {
+        const auto& cur = m_engine.engine().testMode();
+        if (cur.kind == TestModeKind::Time) {
+            const auto s = cur.duration.count();
+            const int64_t next = (s == 15) ? 30 : (s == 30 ? 60 : 15);
+            m_engine.engine().setTestMode(TestMode::time(std::chrono::seconds{next}));
+            restartSession();
+        } else if (cur.kind == TestModeKind::Words) {
+            const size_t w = cur.wordCount;
+            const size_t next = (w == 10) ? 25 : (w == 25 ? 50 : 10);
+            m_engine.engine().setTestMode(TestMode::words(next));
+            restartSession();
+        }
+    };
+
+    m_typingState->onCyclePolicy = [this] {
+        const auto cur = m_engine.engine().stopOnError();
+        const auto next = (cur == StopOnError::Off)
+            ? StopOnError::Letter
+            : (cur == StopOnError::Letter ? StopOnError::Word : StopOnError::Off);
+        m_engine.engine().setStopOnError(next);
+    };
+
+    m_typingState->onTogglePunct = [this] {
+        auto mods = m_engine.engine().modifiers();
+        mods.punctuation = !mods.punctuation;
+        m_engine.engine().setModifiers(mods);
+        restartSession();
+    };
+
+    m_typingState->onToggleNumbers = [this] {
+        auto mods = m_engine.engine().modifiers();
+        mods.numbers = !mods.numbers;
+        m_engine.engine().setModifiers(mods);
+        restartSession();
+    };
+
+    m_typingState->onCycleContent = [this] {
+        m_contentTypeIndex = (m_contentTypeIndex + 1) % kContentCycle.size();
+        restartSession();
+    };
+
     m_contentPaths = ContentLocator::resolve();
-
-    // Enable auto-save sessions
     m_engine.engine().setAutoSave(m_storage->repoPtr(), true);
 
-    // Wire typed engine event listener
+    // All engine events fire synchronously on the FTXUI main thread!
     m_engineHandles.push_back(m_engine.engine().onEvent([this](const typr::Event& ev) {
         std::visit([this](const auto& e) {
             using T = std::decay_t<decltype(e)>;
-            if constexpr (std::is_same_v<T, FinishedEvent>) {
-                if (e.reason == FinishReason::Completed || e.reason == FinishReason::TimedOut) {
-                    m_pendingNav.store(ScreenType::Results, std::memory_order_release);
-                }
-            } else if constexpr (std::is_same_v<T, KeystrokeEvent>) {
-                if (!e.correct) {
-                    m_typingState->errorFlashActive.store(true, std::memory_order_release);
-                    m_typingState->errorFlashStartMs.store(
-                        std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()
-                        ).count(),
-                        std::memory_order_release);
+            if constexpr (std::is_same_v<T, StartedEvent>) {
+                m_engineActive.store(true, std::memory_order_release);
+            } else if constexpr (std::is_same_v<T, FinishedEvent>) {
+                m_engineActive.store(false, std::memory_order_release);
+                if (e.reason == FinishReason::Completed ||
+                    e.reason == FinishReason::TimedOut ||
+                    (e.reason == FinishReason::Stopped &&
+                     m_engine.engine().testMode().kind == TestModeKind::Zen &&
+                     e.stats.totalKeystrokes > 0)) {
+                    navigateTo(ScreenType::Results);
                 }
             }
         }, ev);
     }));
 
-    // Main screen
-    MainScreenCallbacks mainCB;
-    mainCB.onStartPractice = [this] {
-        m_engine.reset();
-        applyProviderSelection();
-        m_typingState->showIdleHint = true;
-        navigateTo(ScreenType::Typing);
-    };
-    mainCB.onHistory = [this] { navigateTo(ScreenType::History); };
-    mainCB.onStats = [this] { navigateTo(ScreenType::Stats); };
-    mainCB.onInfo = [this] { navigateTo(ScreenType::Info); };
-    mainCB.onQuit = [this] { m_screen.Exit(); };
-
-    m_mainScreen = MainScreen(mainCB, m_contentState);
-
-    // Typing screen
     m_typingScreen = TypingScreen(m_engine, m_typingState);
 
-    // Results screen
     ResultsScreenCallbacks resultsCB;
     resultsCB.onRestart = [this] {
-        m_engine.reset();
+        restartSession();
         navigateTo(ScreenType::Typing);
     };
     resultsCB.onNext = [this] {
-        m_engine.reset();
+        restartSession();
         navigateTo(ScreenType::Typing);
     };
-    resultsCB.onMain = [this] { navigateTo(ScreenType::Main); };
+    resultsCB.onMain = [this] {
+        restartSession();
+        navigateTo(ScreenType::Typing);
+    };
     m_resultsScreen = ResultsScreen(m_engine, *m_storage, resultsCB);
 
-    {
-        HistoryScreenCallbacks historyCB;
-        historyCB.onMain = [this] { navigateTo(ScreenType::Main); };
-        m_historyScreen = HistoryScreen(*m_storage, historyCB);
-    }
+    HistoryScreenCallbacks historyCB;
+    historyCB.onMain = [this] { navigateTo(ScreenType::Typing); };
+    m_historyScreen = HistoryScreen(*m_storage, historyCB);
 
-    {
-        StatsScreenCallbacks statsCB;
-        statsCB.onMain = [this] { navigateTo(ScreenType::Main); };
-        m_statsScreen = StatsScreen(*m_storage, statsCB);
-    }
+    StatsScreenCallbacks statsCB;
+    statsCB.onMain = [this] { navigateTo(ScreenType::Typing); };
+    m_statsScreen = StatsScreen(*m_storage, statsCB);
 
-    {
-        InfoScreenCallbacks infoCB;
-        infoCB.onMain = [this] { navigateTo(ScreenType::Main); };
-        m_infoScreen = InfoScreen(infoCB);
-    }
+    InfoScreenCallbacks infoCB;
+    infoCB.onMain = [this] { navigateTo(ScreenType::Typing); };
+    m_infoScreen = InfoScreen(infoCB);
 
-    // Tab container for screen switching
-    m_root = Container::Tab({
-        m_mainScreen,
+    auto tabs = Container::Tab({
         m_typingScreen,
         m_resultsScreen,
         m_historyScreen,
@@ -164,24 +214,55 @@ AppController::AppController(ftxui::ScreenInteractive& screen, Storage& storage)
         m_infoScreen,
     }, &m_activeTab);
 
-    // Apply provider if DBs already found
+    // Global function-key navigation & theme/content shortcuts
+    m_root = tabs | CatchEvent([this](ftxui::Event event) {
+        if (event == ftxui::Event::F1) {
+            if (m_activeTab == static_cast<int>(ScreenType::Results)) {
+                restartSession();
+            }
+            navigateTo(ScreenType::Typing);
+            return true;
+        }
+        if (event == ftxui::Event::F2) {
+            navigateTo(ScreenType::History);
+            return true;
+        }
+        if (event == ftxui::Event::F3) {
+            navigateTo(ScreenType::Stats);
+            return true;
+        }
+        if (event == ftxui::Event::F4) {
+            navigateTo(ScreenType::Info);
+            return true;
+        }
+        if (event == ftxui::Event::F5) {
+            ui::cycleTheme();
+            return true;
+        }
+        if (event == ftxui::Event::F6) {
+            if (m_typingState->onCycleContent) m_typingState->onCycleContent();
+            return true;
+        }
+        return false;
+    });
+
+    // Monkeytype-instant: load initial words immediately so user can type on frame 1!
     if (m_contentPaths.found) {
-        m_contentState->downloadState = DownloadState::Ready;
-        applyProviderSelection();
+        restartSession();
     } else {
+        restartSession(); // Fallback pangram immediately ready while DB downloads in background
         startDownloadIfNeeded(m_contentPaths);
     }
 
-    // Start tick thread
     m_tickThread = std::thread([this] { tickLoop(); });
 }
 
 AppController::~AppController() {
-    m_tickRunning = false;
+    m_tickRunning.store(false, std::memory_order_release);
     if (m_tickThread.joinable()) {
         m_tickThread.join();
     }
-    m_downloadRunning = false;
+    m_downloadRunning.store(false, std::memory_order_release);
     if (m_downloadThread.joinable()) {
         m_downloadThread.join();
     }
@@ -199,18 +280,20 @@ void AppController::tickLoop() {
     while (m_tickRunning.load(std::memory_order_acquire)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-        auto snap = m_engine.getSnapshot();
-        if (snap.state == EngineState::Running) {
-            m_engine.engine().tick();
+        // Coalesced main-thread tick: zero data races, zero Event::Custom queue flooding!
+        if (!m_engineActive.load(std::memory_order_acquire)) {
+            continue;
         }
-
-        auto pending = m_pendingNav.exchange(ScreenType::Main, std::memory_order_acq_rel);
-        if (pending != ScreenType::Main) {
-            m_activeTab = static_cast<int>(pending);
+        if (m_tickPending.exchange(true, std::memory_order_acq_rel)) {
+            continue;
         }
-
-        m_screen.PostEvent(ftxui::Event::Custom);
+        m_screen.Post([this] {
+            m_tickPending.store(false, std::memory_order_release);
+            if (m_engine.engine().state() == EngineState::Running) {
+                m_engine.engine().tick();
+            }
+        });
     }
 }
 
-}
+} // namespace typr

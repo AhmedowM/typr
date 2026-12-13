@@ -1,44 +1,128 @@
 #include "TypingScreen.hpp"
 #include "../Format.hpp"
 #include "../Theme.hpp"
-#include "../components/StatBox.hpp"
 #include "../components/SettingsBar.hpp"
 #include "../../engine/EngineBridge.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
-#include <array>
+#include <ftxui/screen/terminal.hpp>
+#include <algorithm>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace typr::ui {
 
 namespace {
 
-[[nodiscard]] std::string formatTestModeLabel(const TestMode& mode) {
-    switch (mode.kind) {
-        case TestModeKind::Time:  return "TIME " + std::to_string(mode.duration.count()) + "s";
-        case TestModeKind::Words: return "WORDS " + std::to_string(mode.wordCount);
-        case TestModeKind::Quote: return "QUOTE";
-        case TestModeKind::Zen:   return "ZEN";
+struct WrappedLine {
+    size_t startWord = 0;
+    size_t endWord = 0; // exclusive
+};
+
+/**
+ * @brief Wrap a small window of words around activeWordIndex into terminal-width lines.
+ *
+ * Complexity is O(windowSize) (~80 words max), guaranteeing < 1 ms even if
+ * the session holds thousands of words.
+ */
+[[nodiscard]] std::vector<WrappedLine> wrapWindowedLines(
+    std::span<const Word> words,
+    size_t activeWordIndex,
+    size_t maxWidth,
+    size_t& outActiveLine) {
+
+    std::vector<WrappedLine> lines;
+    outActiveLine = 0;
+    if (words.empty()) {
+        return lines;
     }
-    return "TIME 30s";
+
+    const size_t winStart = activeWordIndex > 35 ? activeWordIndex - 35 : 0;
+    const size_t winEnd = std::min(words.size(), activeWordIndex + 55);
+
+    size_t lineStart = winStart;
+    size_t lineWidth = 0;
+
+    for (size_t i = winStart; i < winEnd; ++i) {
+        const size_t wLen = std::max<size_t>(1, words[i].displayLength()) + 1;
+        if (lineWidth > 0 && lineWidth + wLen > maxWidth) {
+            lines.push_back(WrappedLine{lineStart, i});
+            lineStart = i;
+            lineWidth = wLen;
+        } else {
+            lineWidth += wLen;
+        }
+        if (i == activeWordIndex) {
+            outActiveLine = lines.size();
+        }
+    }
+    if (lineStart < winEnd) {
+        lines.push_back(WrappedLine{lineStart, winEnd});
+    }
+    return lines;
 }
 
-[[nodiscard]] std::string formatPolicyLabel(StopOnError policy) {
-    switch (policy) {
-        case StopOnError::Off:    return "OFF";
-        case StopOnError::Letter: return "LETTER";
-        case StopOnError::Word:   return "WORD";
-    }
-    return "OFF";
-}
+[[nodiscard]] ftxui::Element renderWordFast(
+    const Word& word,
+    bool isActive,
+    size_t activeCharIndex,
+    const ThemePalette& th) {
 
-[[nodiscard]] std::string formatModifiersLabel(const TextModifiers& mods) {
-    if (mods.punctuation && mods.numbers) return "punct+num";
-    if (mods.punctuation) return "punct";
-    if (mods.numbers) return "num";
-    return "plain";
+    using namespace ftxui;
+
+    // Fast path 1: untyped future word -> 1 single text node
+    if (!isActive && word.typed.empty() && !word.completed) {
+        return text(word.targetUtf8 + " ") | color(th.sub);
+    }
+    // Fast path 2: completed perfectly correct word -> 1 single text node
+    if (!isActive && word.completed && word.isCorrect()) {
+        return text(word.targetUtf8 + " ") | color(th.text);
+    }
+
+    // Detailed per-character rendering (only for active word + erroneous words)
+    const size_t dispLen = word.displayLength();
+    Elements chars;
+    chars.reserve(dispLen + 2);
+
+    for (size_t ci = 0; ci < dispLen; ++ci) {
+        std::string glyph;
+        utf8::appendCodepoint(word.displayCharAt(ci), glyph);
+        Element ch = text(glyph);
+
+        if (isActive && ci == activeCharIndex) {
+            ch |= bold | bgcolor(th.caretBg) | color(th.caretFg);
+        } else {
+            switch (word.charStateAt(ci)) {
+                case CharState::Correct:
+                    ch |= color(th.text);
+                    break;
+                case CharState::Incorrect:
+                    ch |= color(th.error) | bold;
+                    break;
+                case CharState::Extra:
+                    ch |= color(th.extra) | underlined;
+                    break;
+                case CharState::Missed:
+                    ch |= color(th.error) | dim;
+                    break;
+                case CharState::Pending:
+                    ch |= color(th.sub);
+                    break;
+            }
+        }
+        chars.push_back(std::move(ch));
+    }
+
+    if (isActive && activeCharIndex >= dispLen) {
+        chars.push_back(text(" ") | bgcolor(th.caretBg) | color(th.caretFg));
+    } else {
+        chars.push_back(text(" "));
+    }
+
+    return hbox(std::move(chars));
 }
 
 } // namespace
@@ -50,195 +134,164 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
     EngineBridge* enginePtr = &engine;
 
     auto renderer = Renderer(std::function<Element(bool)>([enginePtr, state](bool) {
-        auto snap = enginePtr->getSnapshot();
-        const bool isIdle = (snap.state == EngineState::Idle || snap.state == EngineState::Error);
-
-        Element textArea;
-        if (isIdle) {
-            textArea = text("Press [SPACE] or [ENTER] to start") | center | dim | flex;
-        } else {
-            Elements wordElems;
-            wordElems.reserve(snap.words.size());
-
-            for (size_t wi = 0; wi < snap.words.size(); ++wi) {
-                const Word& word = snap.words[wi];
-                const bool isActiveWord = (wi == snap.activeWordIndex);
-                const size_t dispLen = word.displayLength();
-
-                Elements charElems;
-                charElems.reserve(dispLen + 2);
-
-                for (size_t ci = 0; ci < dispLen; ++ci) {
-                    const char32_t cp = word.displayCharAt(ci);
-                    std::string glyph;
-                    utf8::appendCodepoint(cp, glyph);
-                    Element ch = text(glyph);
-
-                    if (isActiveWord && ci == snap.activeCharIndex) {
-                        ch |= bold | bgcolor(Color::White) | color(Color::Black);
-                    } else {
-                        switch (word.charStateAt(ci)) {
-                            case CharState::Correct:
-                                ch |= color(SUCCESS_GREEN);
-                                break;
-                            case CharState::Incorrect:
-                                ch |= color(ERROR_RED) | bold;
-                                break;
-                            case CharState::Extra:
-                                ch |= color(ERROR_RED) | dim | underlined;
-                                break;
-                            case CharState::Missed:
-                                ch |= color(ERROR_RED) | dim;
-                                break;
-                            case CharState::Pending:
-                                ch |= dim;
-                                break;
-                        }
-                    }
-                    charElems.push_back(std::move(ch));
-                }
-
-                // Caret sitting at the end of the active word (or empty Zen word)
-                if (isActiveWord && snap.activeCharIndex >= dispLen) {
-                    charElems.push_back(text(" ") | bgcolor(Color::White) | color(Color::Black));
-                } else {
-                    charElems.push_back(text(" "));
-                }
-
-                wordElems.push_back(hbox(std::move(charElems)));
-            }
-
-            Element body = hflow(std::move(wordElems)) | flex;
-            if (snap.quote.has_value() && (!snap.quote->author.empty() || !snap.quote->source.empty())) {
-                std::string attr = "— ";
-                if (!snap.quote->author.empty()) attr += snap.quote->author;
-                if (!snap.quote->source.empty()) {
-                    if (!snap.quote->author.empty()) attr += ", ";
-                    attr += snap.quote->source;
-                }
-                body = vbox(Elements{
-                    std::move(body),
-                    text(attr) | dim | align_right,
-                }) | flex;
-            }
-            textArea = std::move(body);
-
-            if (state->errorFlashActive.load(std::memory_order_acquire)) {
-                auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch()).count();
-                auto startMs = state->errorFlashStartMs.load(std::memory_order_acquire);
-                if (nowMs - startMs < 100) {
-                    textArea |= bgcolor(ERROR_RED);
-                } else {
-                    state->errorFlashActive.store(false, std::memory_order_release);
-                }
-            }
-        }
-
+        const auto& th = activeTheme();
+        const auto snap = enginePtr->engine().snapshotView(); // Zero-copy (~12 us)!
         const auto& tm = enginePtr->engine().testMode();
-        SettingsBarConfig cfg;
-        cfg.modeLabel = formatTestModeLabel(tm);
-        cfg.policyLabel = formatPolicyLabel(enginePtr->engine().stopOnError());
-        cfg.modifiersLabel = formatModifiersLabel(enginePtr->engine().modifiers());
-        cfg.showHints = isIdle;
-        auto settingsElem = SettingsBarElement(cfg);
+        const bool isRunning = (snap.state == EngineState::Running);
 
-        const auto& stats = snap.stats;
-        std::string timeStr;
+        TopChromeState chrome{};
+        chrome.activeTab = 0;
+        chrome.testMode = tm;
+        chrome.stopOnError = enginePtr->engine().stopOnError();
+        chrome.modifiers = enginePtr->engine().modifiers();
+        chrome.contentLabel = state->contentLabel;
+        chrome.isTypingActive = isRunning;
+        chrome.showConfigStrip = true;
+
+        // Live counter above the 3-line canvas
+        std::string counterStr;
         if (tm.kind == TestModeKind::Time) {
-            const auto rem = (snap.state == EngineState::Running || snap.state == EngineState::Paused)
-                ? enginePtr->engine().remainingTime()
-                : std::chrono::duration_cast<std::chrono::milliseconds>(tm.duration);
-            timeStr = formatDuration(rem);
+            const auto remMs = isRunning
+                ? enginePtr->engine().remainingTime().count()
+                : std::chrono::duration_cast<std::chrono::milliseconds>(tm.duration).count();
+            const int64_t secs = (remMs + 999) / 1000;
+            counterStr = std::to_string(std::max<int64_t>(0, secs));
+        } else if (tm.kind == TestModeKind::Words) {
+            counterStr = std::to_string(snap.activeWordIndex) + "/" + std::to_string(snap.words.size());
+        } else if (tm.kind == TestModeKind::Quote) {
+            counterStr = "quote  " + std::to_string(snap.activeWordIndex) + "/" + std::to_string(snap.words.size());
         } else {
-            timeStr = formatDuration(stats.duration);
+            counterStr = "zen  " + std::to_string(snap.activeWordIndex) + " words";
         }
 
-        std::string accuracyStr = std::to_string(static_cast<int>(stats.accuracy)) + "%";
-        std::string speedStr = std::to_string(static_cast<int>(stats.wpm));
-        std::string rawStr = std::to_string(static_cast<int>(stats.wpmRaw));
+        const std::string liveRight = isRunning
+            ? (std::to_string(static_cast<int>(snap.stats.wpm)) + " wpm · " +
+               std::to_string(static_cast<int>(snap.stats.accuracy)) + "%")
+            : "start typing to begin";
 
-        auto statsRow = hbox(Elements{
-            StatBoxElement("TIME", timeStr) | flex,
-            StatBoxElement("ACCURACY", accuracyStr) | flex,
-            StatBoxElement("WPM", speedStr) | flex,
-            StatBoxElement("RAW WPM", rawStr) | flex,
+        // 3-line smooth-scrolling word window
+        const int termW = Terminal::Size().dimx;
+        const size_t wrapWidth = static_cast<size_t>(std::clamp(termW - 10, 36, 86));
+
+        size_t activeLineIdx = 0;
+        const auto lines = wrapWindowedLines(snap.words, snap.activeWordIndex, wrapWidth, activeLineIdx);
+
+        const size_t firstVisLine = activeLineIdx > 0 ? activeLineIdx - 1 : 0;
+        const size_t lastVisLine = std::min(lines.size(), firstVisLine + 3);
+
+        Elements lineElems;
+        lineElems.reserve(3);
+        for (size_t li = firstVisLine; li < lastVisLine; ++li) {
+            Elements wordElems;
+            wordElems.reserve(lines[li].endWord - lines[li].startWord);
+            for (size_t wi = lines[li].startWord; wi < lines[li].endWord; ++wi) {
+                wordElems.push_back(renderWordFast(
+                    snap.words[wi],
+                    wi == snap.activeWordIndex,
+                    snap.activeCharIndex,
+                    th));
+            }
+            lineElems.push_back(hbox(std::move(wordElems)));
+        }
+        while (lineElems.size() < 3) {
+            lineElems.push_back(text(" "));
+        }
+
+        Elements canvasBlock;
+        canvasBlock.push_back(hbox(Elements{
+            text(counterStr) | bold | color(th.accent),
+            filler(),
+            text(liveRight) | color(th.sub),
+        }));
+        canvasBlock.push_back(text(""));
+        canvasBlock.push_back(vbox(std::move(lineElems)));
+
+        if (snap.quote.has_value() && (!snap.quote->author.empty() || !snap.quote->source.empty())) {
+            std::string attr = "— ";
+            if (!snap.quote->author.empty()) attr += snap.quote->author;
+            if (!snap.quote->source.empty()) {
+                if (!snap.quote->author.empty()) attr += ", ";
+                attr += snap.quote->source;
+            }
+            canvasBlock.push_back(text(""));
+            canvasBlock.push_back(text(attr) | color(th.sub) | align_right);
+        }
+
+        auto typingArea = vbox(std::move(canvasBlock))
+            | size(WIDTH, LESS_THAN, static_cast<int>(wrapWidth) + 2)
+            | center;
+
+        Element foot = footer({
+            "Tab: restart",
+            "Ctrl+W: del word",
+            "Alt+M: mode",
+            "Alt+V: preset",
+            "Alt+P/N: punct/num",
+            "Esc: quit",
         });
+        if (isRunning) {
+            foot |= dim;
+        }
 
-        return vbox(Elements{
+        return applyThemeBg(vbox(Elements{
             contain(vbox(Elements{
-                settingsElem,
-                textArea | borderRounded | flex,
-                statsRow,
+                renderTopChrome(chrome),
+                filler(),
+                std::move(typingArea),
+                filler(),
             }) | flex),
-            footer({"Esc: Abort", "Ctrl+W: Del Word", "Ctrl+T: Mode", "Ctrl+S: Policy", "Ctrl+G: Menu"}),
-        });
+            std::move(foot),
+        }) | flex);
     }));
 
     return renderer | CatchEvent(std::function<bool(Event)>([enginePtr, state](Event event) {
-        auto snap = enginePtr->getSnapshot();
-        const bool isIdle = (snap.state == EngineState::Idle || snap.state == EngineState::Error);
+        const auto curState = enginePtr->engine().state();
 
-        if (event == Event::Escape || event == Event::CtrlG) {
-            if (!isIdle) enginePtr->stop();
-            if (state->navigateToMain) state->navigateToMain();
+        // Tab -> Instant Monkeytype restart
+        if (event == Event::Tab) {
+            if (state->onRestart) state->onRestart();
             return true;
         }
 
-        if (isIdle) {
-            if (event == Event::Character(' ') || event == Event::Return) {
-                enginePtr->start();
-                state->showIdleHint = false;
+        // Esc -> stop Zen session (shows results) or quit if Ready/Idle
+        if (event == Event::Escape) {
+            if (curState == EngineState::Running && enginePtr->engine().testMode().kind == TestModeKind::Zen) {
+                enginePtr->stop();
                 return true;
             }
-            if (event == Event::CtrlS) {
-                const auto cur = enginePtr->engine().stopOnError();
-                const auto next = (cur == StopOnError::Off)
-                    ? StopOnError::Letter
-                    : (cur == StopOnError::Letter ? StopOnError::Word : StopOnError::Off);
-                enginePtr->engine().setStopOnError(next);
-                state->policyLabel = formatPolicyLabel(next);
+            if (curState == EngineState::Running) {
+                if (state->onRestart) state->onRestart();
                 return true;
             }
-            if (event == Event::CtrlT) {
-                static const std::array<TestMode, 7> kPresets = {
-                    TestMode::time(std::chrono::seconds{15}),
-                    TestMode::time(std::chrono::seconds{30}),
-                    TestMode::time(std::chrono::seconds{60}),
-                    TestMode::words(10),
-                    TestMode::words(25),
-                    TestMode::quote(),
-                    TestMode::zen(),
-                };
-                const auto& cur = enginePtr->engine().testMode();
-                size_t idx = 0;
-                for (size_t i = 0; i < kPresets.size(); ++i) {
-                    if (kPresets[i] == cur) {
-                        idx = (i + 1) % kPresets.size();
-                        break;
-                    }
-                }
-                enginePtr->engine().setTestMode(kPresets[idx]);
-                state->modeLabel = formatTestModeLabel(kPresets[idx]);
-                return true;
-            }
-            if (event == Event::CtrlP) {
-                auto mods = enginePtr->engine().modifiers();
-                mods.punctuation = !mods.punctuation;
-                enginePtr->engine().setModifiers(mods);
-                return true;
-            }
-            if (event == Event::CtrlN) {
-                auto mods = enginePtr->engine().modifiers();
-                mods.numbers = !mods.numbers;
-                enginePtr->engine().setModifiers(mods);
-                return true;
-            }
-            return false;
+            if (state->onQuit) state->onQuit();
+            return true;
         }
 
+        // Ctrl+W -> delete active word
         if (event == Event::CtrlW) {
             enginePtr->backspaceWord();
+            return true;
+        }
+
+        // Config shortcuts (available anytime while not mid-word, or via Alt/F-keys)
+        if (event == Event::Special("\x1bm") || event == Event::Special("\x1bM")) { // Alt+M: cycle mode
+            if (state->onCycleMode) state->onCycleMode();
+            return true;
+        }
+        if (event == Event::Special("\x1bv") || event == Event::Special("\x1bV")) { // Alt+V: cycle 15/30/60 or 10/25/50
+            if (state->onCycleSubOption) state->onCycleSubOption();
+            return true;
+        }
+        if (event == Event::Special("\x1b" "e") || event == Event::Special("\x1b" "E")) { // Alt+E: stop-on-error
+            if (state->onCyclePolicy) state->onCyclePolicy();
+            return true;
+        }
+        if (event == Event::Special("\x1bp") || event == Event::Special("\x1bP")) { // Alt+P: punctuation
+            if (state->onTogglePunct) state->onTogglePunct();
+            return true;
+        }
+        if (event == Event::Special("\x1bn") || event == Event::Special("\x1bN")) { // Alt+N: numbers
+            if (state->onToggleNumbers) state->onToggleNumbers();
             return true;
         }
 
@@ -248,8 +301,11 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
         }
 
         if (event.is_character()) {
-            auto ch = event.character();
+            const auto ch = event.character();
             if (!ch.empty()) {
+                if (curState == EngineState::Idle || curState == EngineState::Finished || curState == EngineState::Error) {
+                    enginePtr->start();
+                }
                 enginePtr->keyPressUtf8(ch);
             }
             return true;

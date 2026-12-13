@@ -1,8 +1,9 @@
 #include "InfoScreen.hpp"
-#include "../BigText.hpp"
 #include "../Theme.hpp"
+#include "../components/SettingsBar.hpp"
 #include "version.hpp"
 #include <typr.hpp>
+
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -14,61 +15,41 @@ ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
     using namespace ftxui;
     using ftxui::Event;
 
-    auto renderer = Renderer(std::function<Element(bool)>([onMain = callbacks.onMain](bool) {
-        auto typrVer = TYPR_VERSION;
-        auto libtyprVer = std::string(typr::Version()());
-        auto ftxuiVer = FTXUI_VERSION;
-        auto sqliteVer = SQLITE_VERSION;
+    auto renderer = Renderer(std::function<Element(bool)>([](bool) {
+        const auto& th = activeTheme();
 
-        auto typrBox = vbox(Elements{
-            BigText::render("typr", ACCENT_CYAN, true),
-            separator(),
-            text(typrVer) | center | bold,
-            text("Terminal typing trainer with real-time WPM, accuracy tracking & session history") | center | dim,
-        }) | borderRounded;
+        TopChromeState chrome{};
+        chrome.activeTab = 4;
+        chrome.showConfigStrip = false;
 
-        auto basedOn = hbox(Elements{
-            separator() | flex,
-            text(" based on ") | color(ACCENT_CYAN) | center,
-            separator() | flex,
-        });
+        const std::string libtyprVer = std::string(typr::Version()());
 
-        auto typrppBox = vbox(Elements{
-            BigText::render("libtypr", Color::Default, true),
-            separator(),
-            text("v" + libtyprVer) | center | bold,
-            text("C++23 typing engine core with stable C ABI & UTF-8 support") | center | dim,
-        }) | borderRounded;
-
-        auto libEntry = [](std::string name, std::string ver, std::string desc) {
+        auto row = [&](const std::string& name, const std::string& ver, const std::string& desc) {
             return hbox(Elements{
-                text("  " + name) | bold | size(WIDTH, EQUAL, 10),
-                separator(),
-                text("  " + ver) | size(WIDTH, EQUAL, 10),
-                separator(),
-                text("  " + desc) | dim | flex,
+                text(" " + name) | bold | color(th.accent) | size(WIDTH, EQUAL, 12),
+                text(ver) | color(th.text) | size(WIDTH, EQUAL, 14),
+                text(desc) | color(th.sub) | flex,
             });
         };
 
-        auto libraryBox = vbox(Elements{
-            libEntry("libtypr", "v" + libtyprVer, "C++23 typing engine + extern \"C\" ABI with UTF-8 & optional SQLite"),
-            separator(),
-            libEntry("ftxui", ftxuiVer, "C++ Terminal UI framework powering the component system"),
-            separator(),
-            libEntry("SQLite", sqliteVer, "Self-contained SQL database engine for persistent session storage"),
-        }) | borderRounded;
+        auto card = applyPanelBg(vbox(Elements{
+            text(""),
+            row("typr", TYPR_VERSION, "Minimalist terminal typing trainer"),
+            row("libtypr", "v" + libtyprVer, "C++23 word-based typing engine + prefixed C ABI"),
+            row("ftxui", FTXUI_VERSION, "C++ terminal UI framework"),
+            row("sqlite", SQLITE_VERSION, "Optional embedded session & content storage"),
+            text(""),
+        }));
 
-        return vbox(Elements{
+        return applyThemeBg(vbox(Elements{
             contain(vbox(Elements{
-                BigText::render("about", Color(ACCENT_CYAN)),
-                separator(),
-                typrBox,
-                basedOn,
-                typrppBox,
-                libraryBox | size(HEIGHT, LESS_THAN, 7),
+                renderTopChrome(chrome),
+                filler(),
+                std::move(card),
+                filler(),
             }) | flex),
-            footer({"Esc: Menu"}),
-        });
+            footer({"F1 / Esc: back to typing", "F5: cycle theme"}),
+        }) | flex);
     }));
 
     return renderer | CatchEvent(std::function<bool(Event)>([onMain = callbacks.onMain](Event event) {
@@ -80,4 +61,4 @@ ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
     }));
 }
 
-}
+} // namespace typr::ui

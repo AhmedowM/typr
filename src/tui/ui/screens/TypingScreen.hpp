@@ -1,9 +1,6 @@
 #pragma once
 
 #include <ftxui/component/component.hpp>
-#include <ftxui/dom/elements.hpp>
-#include <atomic>
-#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -15,14 +12,15 @@ class EngineBridge;
 namespace typr::ui {
 
 struct TypingScreenState {
-    std::atomic<bool> errorFlashActive{false};
-    std::atomic<int64_t> errorFlashStartMs{0};
-    bool showIdleHint = true;
-    std::string modeLabel = "TIME 30s";
-    std::string policyLabel = "OFF";
-    bool showSettingsHints = true;
-    std::function<void()> navigateToMain;
-    std::function<void()> navigateToResults;
+    std::string contentLabel = "common";
+    std::function<void()> onRestart;
+    std::function<void()> onCycleMode;
+    std::function<void()> onCycleSubOption;
+    std::function<void()> onCyclePolicy;
+    std::function<void()> onTogglePunct;
+    std::function<void()> onToggleNumbers;
+    std::function<void()> onCycleContent;
+    std::function<void()> onQuit;
 };
 
 ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreenState> state);

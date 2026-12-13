@@ -48,10 +48,8 @@ add_executable(typr_tui
     app/AppController.cpp
     ui/Theme.cpp
     ui/BigText.cpp
-    ui/components/StatBox.cpp
-    ui/components/ContentSelector.cpp
     ui/components/SettingsBar.cpp
-    ui/screens/MainScreen.cpp
+    ui/components/WpmGraph.cpp
     ui/screens/TypingScreen.cpp
     ui/screens/ResultsScreen.cpp
     ui/screens/HistoryScreen.cpp
