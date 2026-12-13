@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-13
+
+### Added
+- **Challenge Rules & Weak-Key Drills (`libtypr` + C ABI + WASM)**:
+  - `SessionRules` (`minWpm`, `minAccuracy`, `suddenDeath`) triggering `FinishReason::Failed` (`TYPR_FINISH_FAILED`).
+  - `makeWeakKeyProvider()` (`typr_content_weak_keys`) prioritizing words with the user's weakest keys.
+  - Lifetime `key_stats` persistence and `getBestWpmByMode()` (`typr_repo_record_key_stats`, `typr_repo_get_key_stats`, `typr_repo_clear_key_stats`, `typr_repo_get_best_wpm_by_mode`).
+- **Emscripten WebAssembly Target (`src/wasm/`)**:
+  - `embind` ES6 module (`typr.mjs` + `typr.wasm`, ~87 KB without SQLite / ~676 KB with SQLite `:memory:`) tested in Node.js (`tests/test_wasm.mjs`).
+- **Settings Screen, Lifetime Analytics & Interactivity (`typr_tui`)**:
+  - Zero-dependency `settings.ini` persistence (`SettingsStore`) and `--file` / `--version` / `--help` CLI flags.
+  - Categorized **F4 Settings** screen (`behavior`, `content`, `challenge`, `appearance`, `data`) with `CaretStyle` (`block`/`underline`), live-stats & dim-chrome toggles, and `ConfidenceMode`.
+  - Mouse-clickable 3-column header (`F1–F5`, `F6 <theme>`) and typing config pills, plus `Ctrl+P` Pause/Resume overlay.
+  - **F3 Stats v2**: Personal Bests Matrix (`15s/30s/60s`, `10/25/50`) and lifetime QWERTY Keyboard Heatmap.
+  - **F2 History v2**: Interactive mode filter pills (`all`, `time:15`, `time:30`, `time:60`, `words:25`, `quote`, `zen`).
+
+### Changed
+- Demoted internal utilities (`utf8.hpp`, `text_pipeline.hpp`, `stats_math.hpp`, `SteadyClock`, `makeError`, `emitLog`) out of `include/typr/` into `src/typr/`, and added `Word::displayCharUtf8At()` and `KeyStat::utf8()`.
+- Replaced `SessionStats` inside `SnapshotView`/`Snapshot` with zero-allocation scalar `LiveMetrics`.
+- Guarded structural `Engine` mutators (`setTestMode`, `setModifiers`, `setContentProvider`) when active and added `Engine::restart()` (`typr_engine_restart`).
+- Replaced `std::map<char32_t, KeyStat>` with flat sorted storage and adopted C++20/23 `Overloaded`, `std::to_underlying`, `std::integral`, `<format>`, and `<ranges>`.
+- Added amalgamation-safe SQLite3 `OMIT` flags and Release section garbage collection (`-ffunction-sections`/`-fdata-sections` + `--gc-sections`/`/OPT:REF`), reducing Release binary sizes by 20–48%.
+
+### Fixed
+- Added `/utf-8` for MSVC builds so UTF-8 string literals and `BigText` block glyphs compile identically across Clang, GCC, MSVC, and Emscripten.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added
