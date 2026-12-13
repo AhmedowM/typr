@@ -16,9 +16,8 @@ set(TYPR_SOURCES
     error.cpp
     utf8.cpp
     clock.cpp
-    logger.cpp
     stats.cpp
-    format.cpp
+    text_pipeline.cpp
     content.cpp
     repository.cpp
     engine.cpp

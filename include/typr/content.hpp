@@ -6,7 +6,8 @@
 
 #include <typr/error.hpp>
 #include <typr/export.h>
-#include <typr/logger.hpp>
+#include <typr/log.hpp>
+#include <typr/snapshot.hpp>
 
 #include <cstddef>
 #include <memory>
@@ -20,7 +21,7 @@ namespace typr {
  * @brief Content selection strategy for file and database providers.
  */
 enum class ContentMode {
-    Sentences = 0, ///< Full sentences (DB: @c typing_sentences; File: lines).
+    Sentences = 0, ///< Full sentences/quotes (DB: @c typing_sentences; File: lines).
     CommonWords,   ///< Words ordered by frequency (DB only).
     RandomWords    ///< Words in randomized order (DB or shuffled file words).
 };
@@ -53,6 +54,14 @@ struct TYPR_API ContentQuery {
     size_t maxWordLength = 0;                    ///< Inclusive maximum word length (0 = unbounded).
 };
 
+/**
+ * @brief A UTF-8 content chunk returned by an @ref IContentProvider, with optional quote metadata.
+ */
+struct TYPR_API ContentChunk {
+    std::string text;               ///< Raw UTF-8 text (normalized by @ref Engine's text pipeline).
+    std::optional<QuoteMeta> quote; ///< Optional quote source/author attribution.
+};
+
 TYPR_MSVC_WARNING_POP
 
 /**
@@ -67,10 +76,10 @@ public:
 
     /**
      * @brief Fetch the next UTF-8 typing chunk.
-     * @return Next non-empty UTF-8 chunk, or an error (@ref ErrorCode::EmptyContent
+     * @return Next non-empty @ref ContentChunk, or an error (@ref ErrorCode::EmptyContent
      *         when exhausted, @ref ErrorCode::ContentFailed / @ref ErrorCode::FileError on I/O failure).
      */
-    [[nodiscard]] virtual Result<std::string> nextChunk() = 0;
+    [[nodiscard]] virtual Result<ContentChunk> nextChunk() = 0;
 
     /** @brief Reset the provider back to the beginning of its content stream. */
     virtual void reset() = 0;
@@ -78,16 +87,19 @@ public:
     /** @brief Return @c true if no further chunks are available until @ref reset(). */
     [[nodiscard]] virtual bool isExhausted() const noexcept = 0;
 
-    /** @brief Attach or replace an optional diagnostic logger. */
-    virtual void setLogger(std::shared_ptr<ILogger> logger) { (void)logger; }
+    /** @brief Attach or replace an optional diagnostic log sink. */
+    virtual void setLogSink(LogSink sink) { (void)sink; }
 };
 
 /**
  * @brief Create an in-memory string content provider.
- * @param text UTF-8 source text.
+ * @param text  UTF-8 source text.
+ * @param quote Optional quote attribution metadata.
  * @return Shared pointer to the provider, or @ref ErrorCode::InvalidArgument if empty.
  */
-[[nodiscard]] TYPR_API Result<std::shared_ptr<IContentProvider>> makeStringProvider(std::string text);
+[[nodiscard]] TYPR_API Result<std::shared_ptr<IContentProvider>> makeStringProvider(
+    std::string text,
+    std::optional<QuoteMeta> quote = std::nullopt);
 
 /**
  * @brief Create a file-backed content provider.

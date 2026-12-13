@@ -4,7 +4,6 @@
 #include <cctype>
 #include <fstream>
 #include <random>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,15 +30,15 @@ namespace {
 
 class StringProvider final : public IContentProvider {
 public:
-    explicit StringProvider(std::string text)
-        : m_text(std::move(text)) {}
+    StringProvider(std::string text, std::optional<QuoteMeta> quote)
+        : m_text(std::move(text)), m_quote(std::move(quote)) {}
 
-    [[nodiscard]] Result<std::string> nextChunk() override {
+    [[nodiscard]] Result<ContentChunk> nextChunk() override {
         if (m_exhausted) {
             return makeError(ErrorCode::EmptyContent, "StringProvider exhausted");
         }
         m_exhausted = true;
-        return m_text;
+        return ContentChunk{m_text, m_quote};
     }
 
     void reset() override {
@@ -50,14 +49,15 @@ public:
         return m_exhausted;
     }
 
-    void setLogger(std::shared_ptr<ILogger> logger) override {
-        m_logger = std::move(logger);
+    void setLogSink(LogSink sink) override {
+        m_logSink = std::move(sink);
     }
 
 private:
     std::string m_text;
+    std::optional<QuoteMeta> m_quote;
     bool m_exhausted = false;
-    std::shared_ptr<ILogger> m_logger;
+    LogSink m_logSink;
 };
 
 class FileProvider final : public IContentProvider {
@@ -65,7 +65,7 @@ public:
     FileProvider(std::string filepath, ContentQuery query)
         : m_filepath(std::move(filepath)), m_query(std::move(query)) {}
 
-    [[nodiscard]] Result<std::string> nextChunk() override {
+    [[nodiscard]] Result<ContentChunk> nextChunk() override {
         if (m_exhausted) {
             return makeError(ErrorCode::EmptyContent, "FileProvider exhausted");
         }
@@ -77,9 +77,7 @@ public:
 
         std::ifstream file(m_filepath);
         if (!file.is_open()) {
-            if (m_logger) {
-                m_logger->log(LogLevel::Error, "FileProvider: failed to open " + m_filepath);
-            }
+            emitLog(m_logSink, LogLevel::Error, "FileProvider: failed to open " + m_filepath);
             return makeError(ErrorCode::FileError, "Failed to open content file: " + m_filepath);
         }
 
@@ -105,7 +103,6 @@ public:
                 result += lines[i];
             }
         } else {
-            // RandomWords: tokenize whitespace-separated words and shuffle
             std::vector<std::string> words;
             std::string word;
             while (file >> word) {
@@ -128,7 +125,7 @@ public:
         }
 
         m_exhausted = true;
-        return result;
+        return ContentChunk{std::move(result), std::nullopt};
     }
 
     void reset() override {
@@ -139,15 +136,15 @@ public:
         return m_exhausted;
     }
 
-    void setLogger(std::shared_ptr<ILogger> logger) override {
-        m_logger = std::move(logger);
+    void setLogSink(LogSink sink) override {
+        m_logSink = std::move(sink);
     }
 
 private:
     std::string m_filepath;
     ContentQuery m_query;
     bool m_exhausted = false;
-    std::shared_ptr<ILogger> m_logger;
+    LogSink m_logSink;
 };
 
 } // namespace
@@ -169,11 +166,13 @@ Result<ContentMode> contentModeFromString(std::string_view text) {
     return makeError(ErrorCode::InvalidMode, "Unknown content mode: " + std::string(text));
 }
 
-Result<std::shared_ptr<IContentProvider>> makeStringProvider(std::string text) {
+Result<std::shared_ptr<IContentProvider>> makeStringProvider(
+    std::string text,
+    std::optional<QuoteMeta> quote) {
     if (text.empty()) {
         return makeError(ErrorCode::InvalidArgument, "StringProvider text must not be empty");
     }
-    return std::make_shared<StringProvider>(std::move(text));
+    return std::make_shared<StringProvider>(std::move(text), std::move(quote));
 }
 
 Result<std::shared_ptr<IContentProvider>> makeFileProvider(

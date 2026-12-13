@@ -1,6 +1,6 @@
 /**
  * @file stats.hpp
- * @brief Typing session statistics, persisted session records, and pure WPM/accuracy math.
+ * @brief Monkeytype/Keybr-grade typing telemetry, persisted session records, and pure WPM math.
  */
 #pragma once
 
@@ -8,7 +8,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace typr {
 
@@ -16,17 +18,79 @@ TYPR_MSVC_WARNING_PUSH
 TYPR_MSVC_DISABLE_DLL_WARN
 
 /**
- * @brief Point-in-time metrics for an active or completed typing session.
+ * @brief Four-way Monkeytype character breakdown for a typing session.
+ */
+struct TYPR_API CharStats {
+    uint32_t correct = 0;   ///< Characters in correctly typed words (plus separating spaces).
+    uint32_t incorrect = 0; ///< Substituted wrong characters within target word length.
+    uint32_t extra = 0;     ///< Overflow characters typed past a word's target length.
+    uint32_t missed = 0;    ///< Unreached target characters skipped when advancing a word.
+
+    /** @brief Total characters across all four categories. */
+    [[nodiscard]] constexpr uint32_t total() const noexcept {
+        return correct + incorrect + extra + missed;
+    }
+
+    [[nodiscard]] bool operator==(const CharStats&) const = default;
+};
+
+/**
+ * @brief One-second telemetry sample for live and post-session WPM/error charts.
+ */
+struct TYPR_API TimelineSample {
+    uint32_t second = 0;   ///< 1-based elapsed second index (1, 2, 3, ...).
+    double wpm = 0.0;      ///< Cumulative net WPM at this second.
+    double rawWpm = 0.0;   ///< Interval (burst) raw WPM during this second.
+    uint32_t errors = 0;   ///< Incorrect keystrokes recorded during this second.
+
+    [[nodiscard]] bool operator==(const TimelineSample&) const = default;
+};
+
+/**
+ * @brief Per-codepoint accuracy and inter-keystroke latency telemetry (Keybr-style).
+ */
+struct TYPR_API KeyStat {
+    char32_t codepoint = 0;      ///< Expected Unicode codepoint.
+    uint32_t hits = 0;           ///< Number of times typed correctly.
+    uint32_t misses = 0;         ///< Number of times mistyped.
+    double totalLatencyMs = 0.0; ///< Cumulative inter-keystroke latency in milliseconds.
+
+    /** @brief Total attempts for this codepoint. */
+    [[nodiscard]] constexpr uint32_t total() const noexcept {
+        return hits + misses;
+    }
+
+    /** @brief Mean inter-keystroke latency in milliseconds (0.0 if no hits/misses). */
+    [[nodiscard]] constexpr double avgLatencyMs() const noexcept {
+        const uint32_t n = total();
+        return n > 0 ? (totalLatencyMs / static_cast<double>(n)) : 0.0;
+    }
+
+    /** @brief Accuracy percentage in [0, 100] (100.0 if no attempts). */
+    [[nodiscard]] constexpr double accuracy() const noexcept {
+        const uint32_t n = total();
+        return n > 0 ? (static_cast<double>(hits) / static_cast<double>(n)) * 100.0 : 100.0;
+    }
+
+    [[nodiscard]] bool operator==(const KeyStat&) const = default;
+};
+
+/**
+ * @brief Complete point-in-time metrics and telemetry for a typing session.
  */
 struct TYPR_API SessionStats {
-    std::string timestamp;                     ///< UTC ISO-8601 timestamp ("YYYY-MM-DDTHH:MM:SS").
-    std::chrono::milliseconds duration{0};     ///< Elapsed typing duration in milliseconds.
-    uint32_t correctKeystrokes = 0;            ///< Number of matching keystrokes.
-    uint32_t incorrectKeystrokes = 0;          ///< Number of mistyped keystrokes.
-    uint32_t totalKeystrokes = 0;              ///< Total keystrokes (correct + incorrect).
-    double accuracy = 100.0;                   ///< Accuracy percentage in [0, 100].
-    double wpm = 0.0;                          ///< Accuracy-adjusted words per minute.
-    double wpmRaw = 0.0;                       ///< Unadjusted words per minute (chars / 5 / min).
+    std::string timestamp;                 ///< UTC ISO-8601 timestamp ("YYYY-MM-DDTHH:MM:SS").
+    std::chrono::milliseconds duration{0}; ///< Active elapsed typing duration in milliseconds.
+    CharStats chars;                       ///< Four-way character breakdown.
+    uint32_t correctKeystrokes = 0;        ///< Total matching keystrokes (including backspaced ones).
+    uint32_t incorrectKeystrokes = 0;      ///< Total mistyped keystrokes.
+    uint32_t totalKeystrokes = 0;          ///< Total keystrokes recorded (correct + incorrect).
+    double accuracy = 100.0;               ///< Keystroke accuracy percentage in [0, 100].
+    double wpm = 0.0;                      ///< Net WPM: (chars.correct / 5) / minutes.
+    double wpmRaw = 0.0;                   ///< Raw WPM: ((chars.correct + chars.incorrect + chars.extra) / 5) / minutes.
+    double consistency = 100.0;            ///< WPM consistency percentage in [0, 100].
+    std::vector<TimelineSample> timeline;  ///< Per-second WPM/raw/error samples.
+    std::vector<KeyStat> keyStats;         ///< Per-codepoint hit/miss/latency stats sorted by codepoint.
 
     [[nodiscard]] bool operator==(const SessionStats&) const = default;
 };
@@ -35,15 +99,23 @@ struct TYPR_API SessionStats {
  * @brief Persisted session record stored in and retrieved from an @ref IRepository.
  */
 struct TYPR_API SessionData {
-    int64_t id = 0;            ///< Unique record ID (assigned by repository; 0 = unsaved).
-    std::string timestamp;     ///< UTC ISO-8601 timestamp ("YYYY-MM-DDTHH:MM:SS").
-    std::string mode;          ///< Typing mode label ("strict" or "flow").
-    int64_t totalChars = 0;    ///< Total keystrokes recorded.
-    int64_t correctChars = 0;  ///< Correctly typed keystrokes.
-    int64_t durationMs = 0;    ///< Session duration in milliseconds.
-    double wpm = 0.0;          ///< Accuracy-adjusted WPM.
-    double wpmRaw = 0.0;       ///< Raw WPM.
-    double accuracy = 100.0;   ///< Accuracy percentage in [0, 100].
+    int64_t id = 0;             ///< Unique record ID (assigned by repository; 0 = unsaved).
+    std::string timestamp;      ///< UTC ISO-8601 timestamp ("YYYY-MM-DDTHH:MM:SS").
+    std::string mode;           ///< Canonical mode label (e.g. "time:30", "words:25", "quote", "zen").
+    int64_t correctChars = 0;   ///< Correctly typed characters.
+    int64_t incorrectChars = 0; ///< Incorrectly typed characters.
+    int64_t extraChars = 0;     ///< Extra overflow characters.
+    int64_t missedChars = 0;    ///< Missed skipped characters.
+    int64_t durationMs = 0;     ///< Session duration in milliseconds.
+    double wpm = 0.0;           ///< Net WPM.
+    double wpmRaw = 0.0;        ///< Raw WPM.
+    double accuracy = 100.0;    ///< Accuracy percentage in [0, 100].
+    double consistency = 100.0; ///< Consistency percentage in [0, 100].
+
+    /** @brief Total characters (correct + incorrect + extra + missed). */
+    [[nodiscard]] constexpr int64_t totalChars() const noexcept {
+        return correctChars + incorrectChars + extraChars + missedChars;
+    }
 
     [[nodiscard]] bool operator==(const SessionData&) const = default;
 };
@@ -51,18 +123,32 @@ struct TYPR_API SessionData {
 TYPR_MSVC_WARNING_POP
 
 /**
- * @brief Pure calculation of accuracy, raw WPM, and adjusted WPM.
+ * @brief Compute Monkeytype-style WPM consistency percentage from per-second raw WPM samples.
  *
- * @param correctKeystrokes Number of correct keystrokes.
+ * Uses @c clamp(100 * (1 - stddev / mean), 0, 100). Returns 100.0 when fewer
+ * than 2 samples are available or when the mean is zero.
+ *
+ * @param timeline Per-second samples.
+ * @return Consistency percentage in [0, 100].
+ */
+[[nodiscard]] TYPR_API double computeConsistency(
+    std::span<const TimelineSample> timeline) noexcept;
+
+/**
+ * @brief Pure calculation of accuracy, net WPM, raw WPM, and consistency.
+ *
+ * @param chars             Four-way character breakdown.
+ * @param correctKeystrokes Number of matching keystrokes.
  * @param totalKeystrokes   Total keystrokes recorded.
- * @param completedChars    Number of characters completed (cursor progress across segments).
  * @param duration          Elapsed typing time.
+ * @param timeline          Optional per-second timeline samples used for consistency.
  * @return Populated @ref SessionStats (with @ref SessionStats::timestamp left empty).
  */
 [[nodiscard]] TYPR_API SessionStats computeSessionStats(
+    const CharStats& chars,
     uint32_t correctKeystrokes,
     uint32_t totalKeystrokes,
-    uint64_t completedChars,
-    std::chrono::milliseconds duration) noexcept;
+    std::chrono::milliseconds duration,
+    std::span<const TimelineSample> timeline = {});
 
 } // namespace typr
