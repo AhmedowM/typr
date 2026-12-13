@@ -85,6 +85,20 @@ target_compile_definitions(typr_tui PRIVATE
     TYPR_CONTENT_DB_REPO="${TYPR_CONTENT_DB_REPO}"
 )
 
+if(MSVC)
+    target_compile_options(typr_tui PRIVATE $<$<CONFIG:Release>:/Gy /Gw>)
+    target_link_options(typr_tui PRIVATE $<$<CONFIG:Release>:/OPT:REF /OPT:ICF>)
+else()
+    target_compile_options(typr_tui PRIVATE $<$<CONFIG:Release>:-ffunction-sections -fdata-sections>)
+    if(APPLE)
+        target_link_options(typr_tui PRIVATE $<$<CONFIG:Release>:-Wl,-dead_strip>)
+    elseif(MINGW OR (UNIX AND NOT EMSCRIPTEN))
+        target_link_options(typr_tui PRIVATE $<$<CONFIG:Release>:-Wl,--gc-sections -s>)
+    elseif(WIN32)
+        target_link_options(typr_tui PRIVATE $<$<CONFIG:Release>:-Wl,/OPT:REF,/OPT:ICF>)
+    endif()
+endif()
+
 # ---- Install ----
 install(TARGETS typr_tui
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}

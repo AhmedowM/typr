@@ -169,7 +169,14 @@ public:
             }
         }
 
-        m_repo = typr::makeMemoryRepository();
+        if (options.hasOwnProperty("sqlitePath") && options["sqlitePath"].isString()) {
+            if (auto repoRes = typr::openSqliteRepository(options["sqlitePath"].as<std::string>())) {
+                m_repo = std::move(*repoRes);
+            }
+        }
+        if (!m_repo) {
+            m_repo = typr::makeMemoryRepository();
+        }
         cfg.autoSaveRepo = m_repo;
         cfg.autoSaveEnabled = true;
 

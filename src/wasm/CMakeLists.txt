@@ -15,4 +15,5 @@ target_link_options(typr_wasm PRIVATE
     "-sEXPORT_NAME=createTyprModule"
     "-sENVIRONMENT=web,worker,node"
     "-sALLOW_MEMORY_GROWTH=1"
+    "-Wl,--gc-sections"
 )

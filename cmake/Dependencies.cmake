@@ -19,22 +19,47 @@ if(TYPR_ENABLE_SQLITE AND NOT TARGET sqlite3)
     target_compile_definitions(sqlite3 PRIVATE
         SQLITE_DQS=0
         SQLITE_DEFAULT_MEMSTATUS=0
-        SQLITE_OMIT_LOAD_EXTENSION
+        SQLITE_OMIT_AUTHORIZATION
+        SQLITE_OMIT_BLOB_LITERAL
+        SQLITE_OMIT_CAST
+        SQLITE_OMIT_COMPLETE
+        SQLITE_OMIT_DECLTYPE
         SQLITE_OMIT_DEPRECATED
-        SQLITE_OMIT_JSON
-        SQLITE_OMIT_UTF16
+        SQLITE_OMIT_EXPLAIN
         SQLITE_OMIT_FTS3
         SQLITE_OMIT_FTS5
+        SQLITE_OMIT_GET_TABLE
+        SQLITE_OMIT_INCRBLOB
+        SQLITE_OMIT_INTROSPECTION_PRAGMAS
+        SQLITE_OMIT_JSON
+        SQLITE_OMIT_LIKE_OPTIMIZATION
+        SQLITE_OMIT_LOAD_EXTENSION
+        SQLITE_OMIT_LOCALTIME
+        SQLITE_OMIT_POPEN
+        SQLITE_OMIT_PROGRESS_CALLBACK
+        SQLITE_OMIT_QUICKBALANCE
         SQLITE_OMIT_RTREE
         SQLITE_OMIT_SHARED_CACHE
-        SQLITE_OMIT_PROGRESS_CALLBACK
+        SQLITE_OMIT_TCL_VARIABLE
+        SQLITE_OMIT_TRACE
+        SQLITE_OMIT_TRUNCATE_OPTIMIZATION
+        SQLITE_OMIT_UTF16
+        SQLITE_OMIT_XFER_OPT
     )
+    if(EMSCRIPTEN)
+        target_compile_definitions(sqlite3 PRIVATE SQLITE_THREADSAFE=0)
+    endif()
+    if(MSVC)
+        target_compile_options(sqlite3 PRIVATE $<$<CONFIG:Release>:/O1 /Gw /Gy>)
+    else()
+        target_compile_options(sqlite3 PRIVATE $<$<CONFIG:Release>:-Os -ffunction-sections -fdata-sections>)
+    endif()
     target_include_directories(sqlite3 PUBLIC
         $<BUILD_INTERFACE:${sqlite3_SOURCE_DIR}>
     )
     find_package(Threads REQUIRED)
     target_link_libraries(sqlite3 PRIVATE Threads::Threads)
-    if(UNIX AND NOT APPLE)
+    if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN)
         target_link_libraries(sqlite3 PRIVATE dl m)
     endif()
 endif()
@@ -57,4 +82,15 @@ if(TYPR_BUILD_TUI)
     set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(FTXUI)
     set(BUILD_SHARED_LIBS "${_saved_build_shared_libs}" CACHE BOOL "Build libtypr as a shared library" FORCE)
+
+    # Enable function/data sections on FTXUI so unused widgets/components are stripped at link time
+    foreach(_ftxui_tgt screen dom component)
+        if(TARGET ${_ftxui_tgt})
+            if(MSVC)
+                target_compile_options(${_ftxui_tgt} PRIVATE $<$<CONFIG:Release>:/Gy /Gw>)
+            else()
+                target_compile_options(${_ftxui_tgt} PRIVATE $<$<CONFIG:Release>:-ffunction-sections -fdata-sections>)
+            endif()
+        endif()
+    endforeach()
 endif()
