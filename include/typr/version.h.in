@@ -1,0 +1,13 @@
+/**
+ * @file version.h
+ * @brief Compile-time version macros for the typr C ABI.
+ */
+#ifndef TYPR_VERSION_H
+#define TYPR_VERSION_H
+
+#define TYPR_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define TYPR_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define TYPR_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define TYPR_VERSION_STRING "@PROJECT_VERSION@"
+
+#endif // TYPR_VERSION_H
