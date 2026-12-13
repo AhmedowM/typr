@@ -3,14 +3,12 @@
 
 namespace typr {
 
-EngineBridge::EngineBridge(EngineMode mode, std::chrono::seconds timeout)
-    : m_logger(Logger::create(LogLevel::Warning, false)) {
+EngineBridge::EngineBridge(TestMode mode, StopOnError stopOnError) {
     EngineConfig cfg{};
-    cfg.mode = mode;
-    cfg.timeout = timeout;
-    cfg.timerStart = TimerStart::OnFirstKey;
+    cfg.testMode = mode;
+    cfg.stopOnError = stopOnError;
+    cfg.confidenceMode = ConfidenceMode::Off;
     cfg.contentProvider = ContentSource::makeProvider();
-    cfg.logger = m_logger;
 
     auto res = Engine::create(std::move(cfg));
     if (res) {
@@ -51,6 +49,12 @@ void EngineBridge::keyPressUtf8(std::string_view utf8Char) {
 void EngineBridge::backspacePress() {
     if (m_engine) {
         m_engine->backspacePress();
+    }
+}
+
+void EngineBridge::backspaceWord() {
+    if (m_engine) {
+        m_engine->backspaceWord();
     }
 }
 

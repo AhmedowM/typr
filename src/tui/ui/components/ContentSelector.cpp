@@ -8,6 +8,7 @@
 namespace typr::ui {
 
 using namespace ftxui;
+using ftxui::Event;
 
 static std::string modeLabel(const ContentSelectorState &state) {
     int fileCount = (int)state.filePaths.size();

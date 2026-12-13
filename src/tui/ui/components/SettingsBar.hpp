@@ -7,13 +7,14 @@
 namespace typr::ui {
 
 struct SettingsBarConfig {
-    std::string modeLabel = "STRICT";
-    std::string timeoutLabel = "30s";
-    bool showHints = true;  // true = idle, show (Ctrl+S) (Ctrl+T)
+    std::string modeLabel = "TIME 30s";
+    std::string policyLabel = "OFF";
+    std::string modifiersLabel = "plain";
+    bool showHints = true;
 };
 
 ftxui::Element SettingsBarElement(const SettingsBarConfig& config);
 
 ftxui::Component SettingsBar(const SettingsBarConfig& config);
 
-}
+} // namespace typr::ui

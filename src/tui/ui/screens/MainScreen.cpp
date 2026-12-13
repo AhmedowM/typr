@@ -12,6 +12,7 @@ namespace typr::ui {
 ftxui::Component MainScreen(const MainScreenCallbacks& callbacks,
                             std::shared_ptr<ContentSelectorState> contentState) {
     using namespace ftxui;
+    using ftxui::Event;
 
     auto onStart  = callbacks.onStartPractice;
     auto onHistory = callbacks.onHistory;

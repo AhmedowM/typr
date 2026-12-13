@@ -4,7 +4,7 @@
 #include <ftxui/dom/elements.hpp>
 #include <atomic>
 #include <cstdint>
-#include <chrono>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -18,8 +18,8 @@ struct TypingScreenState {
     std::atomic<bool> errorFlashActive{false};
     std::atomic<int64_t> errorFlashStartMs{0};
     bool showIdleHint = true;
-    std::string modeLabel = "STRICT";
-    std::string timeoutLabel = "30s";
+    std::string modeLabel = "TIME 30s";
+    std::string policyLabel = "OFF";
     bool showSettingsHints = true;
     std::function<void()> navigateToMain;
     std::function<void()> navigateToResults;
@@ -27,5 +27,4 @@ struct TypingScreenState {
 
 ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreenState> state);
 
-}
-
+} // namespace typr::ui

@@ -68,7 +68,7 @@ void AppController::applyProviderSelection() {
 
 AppController::AppController(ftxui::ScreenInteractive& screen, Storage& storage)
     : m_screen(screen)
-    , m_engine(EngineMode::Strict, std::chrono::seconds{30})
+    , m_engine(TestMode::time(std::chrono::seconds{30}), StopOnError::Off)
     , m_storage(&storage)
 {
     using namespace ftxui;
@@ -88,8 +88,10 @@ AppController::AppController(ftxui::ScreenInteractive& screen, Storage& storage)
     m_engineHandles.push_back(m_engine.engine().onEvent([this](const typr::Event& ev) {
         std::visit([this](const auto& e) {
             using T = std::decay_t<decltype(e)>;
-            if constexpr (std::is_same_v<T, FinishedEvent> || std::is_same_v<T, TimeoutEvent>) {
-                m_pendingNav.store(ScreenType::Results, std::memory_order_release);
+            if constexpr (std::is_same_v<T, FinishedEvent>) {
+                if (e.reason == FinishReason::Completed || e.reason == FinishReason::TimedOut) {
+                    m_pendingNav.store(ScreenType::Results, std::memory_order_release);
+                }
             } else if constexpr (std::is_same_v<T, KeystrokeEvent>) {
                 if (!e.correct) {
                     m_typingState->errorFlashActive.store(true, std::memory_order_release);

@@ -10,7 +10,9 @@ namespace typr {
 
 class EngineBridge {
 public:
-    EngineBridge(EngineMode mode, std::chrono::seconds timeout);
+    EngineBridge(
+        TestMode mode = TestMode::time(std::chrono::seconds{30}),
+        StopOnError stopOnError = StopOnError::Off);
     ~EngineBridge() = default;
 
     EngineBridge(const EngineBridge&) = delete;
@@ -25,6 +27,7 @@ public:
     void keyPress(char key);
     void keyPressUtf8(std::string_view utf8Char);
     void backspacePress();
+    void backspaceWord();
 
     Snapshot getSnapshot() const;
     SessionStats stats() const;
@@ -35,7 +38,6 @@ public:
     const Engine& engine() const { return *m_engine; }
 
 private:
-    std::shared_ptr<Logger> m_logger;
     std::unique_ptr<Engine> m_engine;
 };
 

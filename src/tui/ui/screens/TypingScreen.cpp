@@ -7,10 +7,41 @@
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
+#include <array>
 #include <functional>
 #include <string>
 
 namespace typr::ui {
+
+namespace {
+
+[[nodiscard]] std::string formatTestModeLabel(const TestMode& mode) {
+    switch (mode.kind) {
+        case TestModeKind::Time:  return "TIME " + std::to_string(mode.duration.count()) + "s";
+        case TestModeKind::Words: return "WORDS " + std::to_string(mode.wordCount);
+        case TestModeKind::Quote: return "QUOTE";
+        case TestModeKind::Zen:   return "ZEN";
+    }
+    return "TIME 30s";
+}
+
+[[nodiscard]] std::string formatPolicyLabel(StopOnError policy) {
+    switch (policy) {
+        case StopOnError::Off:    return "OFF";
+        case StopOnError::Letter: return "LETTER";
+        case StopOnError::Word:   return "WORD";
+    }
+    return "OFF";
+}
+
+[[nodiscard]] std::string formatModifiersLabel(const TextModifiers& mods) {
+    if (mods.punctuation && mods.numbers) return "punct+num";
+    if (mods.punctuation) return "punct";
+    if (mods.numbers) return "num";
+    return "plain";
+}
+
+} // namespace
 
 ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreenState> state) {
     using namespace ftxui;
@@ -20,35 +51,77 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
 
     auto renderer = Renderer(std::function<Element(bool)>([enginePtr, state](bool) {
         auto snap = enginePtr->getSnapshot();
-        bool idle = snap.isIdle();
+        const bool isIdle = (snap.state == EngineState::Idle || snap.state == EngineState::Error);
 
         Element textArea;
-        if (idle) {
+        if (isIdle) {
             textArea = text("Press [SPACE] or [ENTER] to start") | center | dim | flex;
         } else {
-            const auto cursor = snap.cursorIndex;
-            const auto len = snap.length();
+            Elements wordElems;
+            wordElems.reserve(snap.words.size());
 
-            Elements chars;
-            chars.reserve(len);
-            for (size_t i = 0; i < len; ++i) {
-                std::string glyph;
-                typr::utf8::appendCodepoint(snap.codepoints[i], glyph);
-                Element ch = text(glyph);
-                if (i < cursor) {
-                    if (snap.isIncorrectAt(i))
-                        ch |= color(ERROR_RED) | bold;
-                    else
-                        ch |= color(SUCCESS_GREEN);
-                } else if (i == cursor) {
-                    ch |= bold | bgcolor(Color::White) | color(Color::Black);
-                } else {
-                    ch |= dim;
+            for (size_t wi = 0; wi < snap.words.size(); ++wi) {
+                const Word& word = snap.words[wi];
+                const bool isActiveWord = (wi == snap.activeWordIndex);
+                const size_t dispLen = word.displayLength();
+
+                Elements charElems;
+                charElems.reserve(dispLen + 2);
+
+                for (size_t ci = 0; ci < dispLen; ++ci) {
+                    const char32_t cp = word.displayCharAt(ci);
+                    std::string glyph;
+                    utf8::appendCodepoint(cp, glyph);
+                    Element ch = text(glyph);
+
+                    if (isActiveWord && ci == snap.activeCharIndex) {
+                        ch |= bold | bgcolor(Color::White) | color(Color::Black);
+                    } else {
+                        switch (word.charStateAt(ci)) {
+                            case CharState::Correct:
+                                ch |= color(SUCCESS_GREEN);
+                                break;
+                            case CharState::Incorrect:
+                                ch |= color(ERROR_RED) | bold;
+                                break;
+                            case CharState::Extra:
+                                ch |= color(ERROR_RED) | dim | underlined;
+                                break;
+                            case CharState::Missed:
+                                ch |= color(ERROR_RED) | dim;
+                                break;
+                            case CharState::Pending:
+                                ch |= dim;
+                                break;
+                        }
+                    }
+                    charElems.push_back(std::move(ch));
                 }
-                chars.push_back(ch);
+
+                // Caret sitting at the end of the active word (or empty Zen word)
+                if (isActiveWord && snap.activeCharIndex >= dispLen) {
+                    charElems.push_back(text(" ") | bgcolor(Color::White) | color(Color::Black));
+                } else {
+                    charElems.push_back(text(" "));
+                }
+
+                wordElems.push_back(hbox(std::move(charElems)));
             }
 
-            textArea = hflow(chars) | flex;
+            Element body = hflow(std::move(wordElems)) | flex;
+            if (snap.quote.has_value() && (!snap.quote->author.empty() || !snap.quote->source.empty())) {
+                std::string attr = "— ";
+                if (!snap.quote->author.empty()) attr += snap.quote->author;
+                if (!snap.quote->source.empty()) {
+                    if (!snap.quote->author.empty()) attr += ", ";
+                    attr += snap.quote->source;
+                }
+                body = vbox(Elements{
+                    std::move(body),
+                    text(attr) | dim | align_right,
+                }) | flex;
+            }
+            textArea = std::move(body);
 
             if (state->errorFlashActive.load(std::memory_order_acquire)) {
                 auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -62,23 +135,34 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
             }
         }
 
+        const auto& tm = enginePtr->engine().testMode();
         SettingsBarConfig cfg;
-        cfg.modeLabel = state->modeLabel;
-        cfg.timeoutLabel = state->timeoutLabel;
-        cfg.showHints = state->showSettingsHints;
+        cfg.modeLabel = formatTestModeLabel(tm);
+        cfg.policyLabel = formatPolicyLabel(enginePtr->engine().stopOnError());
+        cfg.modifiersLabel = formatModifiersLabel(enginePtr->engine().modifiers());
+        cfg.showHints = isIdle;
         auto settingsElem = SettingsBarElement(cfg);
 
         const auto& stats = snap.stats;
-        auto elapsedStr = formatDuration(stats.duration);
+        std::string timeStr;
+        if (tm.kind == TestModeKind::Time) {
+            const auto rem = (snap.state == EngineState::Running || snap.state == EngineState::Paused)
+                ? enginePtr->engine().remainingTime()
+                : std::chrono::duration_cast<std::chrono::milliseconds>(tm.duration);
+            timeStr = formatDuration(rem);
+        } else {
+            timeStr = formatDuration(stats.duration);
+        }
+
         std::string accuracyStr = std::to_string(static_cast<int>(stats.accuracy)) + "%";
         std::string speedStr = std::to_string(static_cast<int>(stats.wpm));
         std::string rawStr = std::to_string(static_cast<int>(stats.wpmRaw));
 
         auto statsRow = hbox(Elements{
-            StatBoxElement("TIME", elapsedStr) | flex,
+            StatBoxElement("TIME", timeStr) | flex,
             StatBoxElement("ACCURACY", accuracyStr) | flex,
-            StatBoxElement("SPEED", speedStr) | flex,
-            StatBoxElement("RAW SPD", rawStr) | flex,
+            StatBoxElement("WPM", speedStr) | flex,
+            StatBoxElement("RAW WPM", rawStr) | flex,
         });
 
         return vbox(Elements{
@@ -87,52 +171,75 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
                 textArea | borderRounded | flex,
                 statsRow,
             }) | flex),
-            footer({"Esc: Abort", "Ctrl+S: Mode", "Ctrl+T: Timeout", "Ctrl+G: Menu"}),
+            footer({"Esc: Abort", "Ctrl+W: Del Word", "Ctrl+T: Mode", "Ctrl+S: Policy", "Ctrl+G: Menu"}),
         });
     }));
 
     return renderer | CatchEvent(std::function<bool(Event)>([enginePtr, state](Event event) {
         auto snap = enginePtr->getSnapshot();
-        bool idle = snap.isIdle();
+        const bool isIdle = (snap.state == EngineState::Idle || snap.state == EngineState::Error);
 
-        if (event == Event::Escape) {
-            if (!idle) enginePtr->stop();
+        if (event == Event::Escape || event == Event::CtrlG) {
+            if (!isIdle) enginePtr->stop();
             if (state->navigateToMain) state->navigateToMain();
             return true;
         }
 
-        if (event == Event::CtrlG) {
-            if (!idle) enginePtr->stop();
-            if (state->navigateToMain) state->navigateToMain();
-            return true;
-        }
-
-        if (idle) {
+        if (isIdle) {
             if (event == Event::Character(' ') || event == Event::Return) {
                 enginePtr->start();
                 state->showIdleHint = false;
                 return true;
             }
             if (event == Event::CtrlS) {
-                auto mode = enginePtr->engine().mode();
-                if (mode == EngineMode::Strict) {
-                    enginePtr->engine().setMode(EngineMode::Flow);
-                    state->modeLabel = "FLOW";
-                } else {
-                    enginePtr->engine().setMode(EngineMode::Strict);
-                    state->modeLabel = "STRICT";
-                }
+                const auto cur = enginePtr->engine().stopOnError();
+                const auto next = (cur == StopOnError::Off)
+                    ? StopOnError::Letter
+                    : (cur == StopOnError::Letter ? StopOnError::Word : StopOnError::Off);
+                enginePtr->engine().setStopOnError(next);
+                state->policyLabel = formatPolicyLabel(next);
                 return true;
             }
             if (event == Event::CtrlT) {
-                auto t = enginePtr->engine().timeout().count();
-                if (t == 0) { enginePtr->engine().setTimeout(std::chrono::seconds{15}); state->timeoutLabel = "15s"; }
-                else if (t == 15) { enginePtr->engine().setTimeout(std::chrono::seconds{30}); state->timeoutLabel = "30s"; }
-                else if (t == 30) { enginePtr->engine().setTimeout(std::chrono::seconds{60}); state->timeoutLabel = "60s"; }
-                else { enginePtr->engine().setTimeout(std::chrono::seconds{0}); state->timeoutLabel = "none"; }
+                static const std::array<TestMode, 7> kPresets = {
+                    TestMode::time(std::chrono::seconds{15}),
+                    TestMode::time(std::chrono::seconds{30}),
+                    TestMode::time(std::chrono::seconds{60}),
+                    TestMode::words(10),
+                    TestMode::words(25),
+                    TestMode::quote(),
+                    TestMode::zen(),
+                };
+                const auto& cur = enginePtr->engine().testMode();
+                size_t idx = 0;
+                for (size_t i = 0; i < kPresets.size(); ++i) {
+                    if (kPresets[i] == cur) {
+                        idx = (i + 1) % kPresets.size();
+                        break;
+                    }
+                }
+                enginePtr->engine().setTestMode(kPresets[idx]);
+                state->modeLabel = formatTestModeLabel(kPresets[idx]);
+                return true;
+            }
+            if (event == Event::CtrlP) {
+                auto mods = enginePtr->engine().modifiers();
+                mods.punctuation = !mods.punctuation;
+                enginePtr->engine().setModifiers(mods);
+                return true;
+            }
+            if (event == Event::CtrlN) {
+                auto mods = enginePtr->engine().modifiers();
+                mods.numbers = !mods.numbers;
+                enginePtr->engine().setModifiers(mods);
                 return true;
             }
             return false;
+        }
+
+        if (event == Event::CtrlW) {
+            enginePtr->backspaceWord();
+            return true;
         }
 
         if (event == Event::Backspace) {
@@ -152,4 +259,4 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
     }));
 }
 
-}
+} // namespace typr::ui

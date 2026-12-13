@@ -76,7 +76,7 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
         Elements rows;
 
         auto header = text(pad("ID", 4) + "  " + pad("Date", 11) + "  " +
-                           pad("Mode", 8) + "  " + pad("WPM", 6) + "  " +
+                           pad("Mode", 10) + "  " + pad("WPM", 6) + "  " +
                            pad("Acc", 5) + "  " + "Time")
                       | bold | color(ACCENT_CYAN);
         rows.push_back(header);
@@ -89,7 +89,7 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
             std::string line = (selRow ? ">" : " ") +
                 pad(std::to_string(s.id), 3) + "  " +
                 pad(fmtDate(s.timestamp), 11) + "  " +
-                pad(s.mode, 8) + "  " +
+                pad(s.mode, 10) + "  " +
                 pad(std::to_string(static_cast<int>(s.wpm)), 6) + "  " +
                 pad(std::to_string(static_cast<int>(s.accuracy)) + "%", 5) + "  " +
                 formatDuration(std::chrono::milliseconds{s.durationMs});
