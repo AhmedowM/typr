@@ -3,6 +3,7 @@
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/color.hpp>
 #include <ftxui/screen/terminal.hpp>
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -84,8 +85,10 @@ inline const ftxui::Color ColorStatValue      = STAT_GREEN;
 constexpr int MAX_CONTENT_WIDTH = 104;
 
 inline ftxui::Element contain(ftxui::Element e) {
-    return e | ftxui::size(ftxui::WIDTH, ftxui::LESS_THAN, MAX_CONTENT_WIDTH)
-             | ftxui::center
+    const int termW = ftxui::Terminal::Size().dimx;
+    const int targetW = std::max(20, std::min(termW - 2, MAX_CONTENT_WIDTH));
+    return e | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, targetW)
+             | ftxui::hcenter
              | ftxui::flex;
 }
 

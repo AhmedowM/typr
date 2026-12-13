@@ -9,7 +9,7 @@ namespace typr::ui {
 
 namespace {
 
-[[nodiscard]] ftxui::Element buildNavRow(int activeTab) {
+[[nodiscard]] ftxui::Element buildCenterNav(int activeTab, bool compact) {
     using namespace ftxui;
     const auto& th = activeTheme();
 
@@ -18,6 +18,18 @@ namespace {
     };
 
     const bool typeActive = (activeTab == 0 || activeTab == 1);
+    if (compact) {
+        return hbox(Elements{
+            navItem("F1", typeActive),
+            text("·") | color(th.sub),
+            navItem("F2", activeTab == 2),
+            text("·") | color(th.sub),
+            navItem("F3", activeTab == 3),
+            text("·") | color(th.sub),
+            navItem("F4", activeTab == 4),
+        });
+    }
+
     return hbox(Elements{
         navItem("F1 type", typeActive),
         text(" · ") | color(th.sub),
@@ -26,8 +38,6 @@ namespace {
         navItem("F3 stats", activeTab == 3),
         text(" · ") | color(th.sub),
         navItem("F4 info", activeTab == 4),
-        text("  │  ") | color(th.sub),
-        text("F5 " + std::string(th.name)) | color(th.sub),
     });
 }
 
@@ -89,61 +99,59 @@ ftxui::Element renderTopChrome(const TopChromeState& st) {
     const auto& th = activeTheme();
     const LayoutTier tier = detectLayoutTier();
 
+    const bool isCompact = (tier == LayoutTier::Compact);
+
+    // 3-column pinned top bar: Left (Logo) | Center (F1-F4 Nav) | Right (F5 Theme)
+    Element leftSlot = isCompact
+        ? (text("typr") | bold | color(th.accent))
+        : BigText::render("typr", th.accent, true, false);
+
+    Element centerSlot = buildCenterNav(st.activeTab, isCompact) | vcenter;
+
+    Element rightSlot = (text("F5 " + std::string(th.name)) | color(th.sub)) | vcenter;
+
+    auto topBar = hbox(Elements{
+        std::move(leftSlot) | size(WIDTH, GREATER_THAN, isCompact ? 6 : 18),
+        filler(),
+        std::move(centerSlot),
+        filler(),
+        std::move(rightSlot) | align_right | size(WIDTH, GREATER_THAN, isCompact ? 10 : 18),
+    });
+
     Element result;
+    if (st.showConfigStrip) {
+        auto pillBar = applyPanelBg(hbox(Elements{
+            text(isCompact ? " " : "  "),
+            buildConfigItems(st, isCompact),
+            text(isCompact ? " " : "  "),
+        })) | hcenter;
 
-    if (tier == LayoutTier::Compact) {
-        // Ultra-slim 1-row header (< 80x24): no BigText logo
-        Elements row;
-        row.push_back(text("typr") | bold | color(th.accent));
-        if (st.showConfigStrip) {
-            row.push_back(text(" │ ") | color(th.sub));
-            row.push_back(buildConfigItems(st, true));
-        }
-        row.push_back(filler());
-        row.push_back(text("F1-F4  F5:" + std::string(th.name)) | color(th.sub));
-        result = hbox(std::move(row));
-    } else if (tier == LayoutTier::Standard) {
-        // BigText logo alongside compact inline nav + config strip
-        auto logo = BigText::render("typr", th.accent, true, false);
-        Elements rightLines;
-        rightLines.push_back(buildNavRow(st.activeTab) | align_right);
-        if (st.showConfigStrip) {
-            rightLines.push_back(text(""));
-            rightLines.push_back(
-                applyPanelBg(hbox(Elements{text(" "), buildConfigItems(st, false), text(" ")}))
-                | align_right);
-        }
-        result = hbox(Elements{
-            std::move(logo),
-            filler(),
-            vbox(std::move(rightLines)) | vcenter,
-        });
-    } else {
-        // Wide (>= 110x30): BigText logo + nav on top, dedicated centered Monkeytype pill bar below
-        auto topRow = hbox(Elements{
-            BigText::render("typr", th.accent, true, false),
-            filler(),
-            buildNavRow(st.activeTab) | vcenter,
-        });
-
-        if (st.showConfigStrip) {
-            auto pillBar = applyPanelBg(hbox(Elements{
-                text("  "),
-                buildConfigItems(st, false),
-                text("  "),
-            })) | center;
+        if (tier == LayoutTier::Wide) {
             result = vbox(Elements{
-                std::move(topRow),
+                std::move(topBar),
                 text(""),
                 std::move(pillBar),
             });
         } else {
-            result = std::move(topRow);
+            result = vbox(Elements{
+                std::move(topBar),
+                std::move(pillBar),
+            });
         }
+    } else {
+        result = std::move(topBar);
     }
 
     if (st.isTypingActive) {
         result |= dim;
+    }
+
+    if (!isCompact) {
+        return vbox(Elements{
+            text(""),
+            text(""),
+            std::move(result),
+        });
     }
     return result;
 }

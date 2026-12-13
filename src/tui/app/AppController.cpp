@@ -291,6 +291,7 @@ void AppController::tickLoop() {
             m_tickPending.store(false, std::memory_order_release);
             if (m_engine.engine().state() == EngineState::Running) {
                 m_engine.engine().tick();
+                m_screen.PostEvent(ftxui::Event::Custom);
             }
         });
     }

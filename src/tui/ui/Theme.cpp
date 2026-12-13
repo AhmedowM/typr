@@ -126,7 +126,11 @@ ftxui::Element footer(const std::vector<std::string>& hints) {
         }
         items.push_back(ftxui::text(hints[i]) | ftxui::color(th.sub));
     }
-    return ftxui::hbox(std::move(items)) | ftxui::center;
+    auto row = ftxui::hbox(std::move(items)) | ftxui::center;
+    if (detectLayoutTier() != LayoutTier::Compact) {
+        return ftxui::vbox({std::move(row), ftxui::text("")});
+    }
+    return row;
 }
 
 } // namespace typr::ui
