@@ -11,16 +11,20 @@
 
 namespace typr::ui {
 
-ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
+ftxui::Component InfoScreen(
+    std::shared_ptr<ChromeHitBoxes> hitBoxes,
+    InfoScreenCallbacks callbacks) {
+
     using namespace ftxui;
     using ftxui::Event;
 
-    auto renderer = Renderer(std::function<Element(bool)>([](bool) {
+    auto renderer = Renderer(std::function<Element(bool)>([hitBoxes](bool) {
         const auto& th = activeTheme();
 
         TopChromeState chrome{};
-        chrome.activeTab = 4;
+        chrome.activeTab = 5;
         chrome.showConfigStrip = false;
+        chrome.hitBoxes = hitBoxes.get();
 
         const std::string libtyprVer = std::string(typr::Version()());
 
@@ -37,7 +41,7 @@ ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
             row("typr", TYPR_VERSION, "Minimalist terminal typing trainer"),
             row("libtypr", "v" + libtyprVer, "C++23 word-based typing engine + prefixed C ABI"),
             row("ftxui", FTXUI_VERSION, "C++ terminal UI framework"),
-            row("sqlite", SQLITE_VERSION, "Optional embedded session & content storage"),
+            row("sqlite", SQLITE_VERSION, "Optional embedded session & key_stats storage"),
             text(""),
         }));
 
@@ -48,7 +52,7 @@ ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
                 std::move(card),
                 filler(),
             }) | flex),
-            footer({"F1 / Esc: back to typing", "F5: cycle theme"}),
+            footer({"F1 / Esc: back to typing", "F4: settings", "F6: cycle theme"}),
         }) | flex);
     }));
 

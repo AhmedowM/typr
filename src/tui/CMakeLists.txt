@@ -45,6 +45,7 @@ endif()
 add_executable(typr_tui
     main.cpp
     app/ContentLocator.cpp
+    app/Settings.cpp
     app/AppController.cpp
     ui/Theme.cpp
     ui/BigText.cpp
@@ -54,6 +55,7 @@ add_executable(typr_tui
     ui/screens/ResultsScreen.cpp
     ui/screens/HistoryScreen.cpp
     ui/screens/StatsScreen.cpp
+    ui/screens/SettingsScreen.cpp
     ui/screens/InfoScreen.cpp
     engine/EngineBridge.cpp
     engine/ContentSource.cpp

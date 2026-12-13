@@ -8,6 +8,7 @@
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -15,13 +16,25 @@
 
 namespace typr::ui {
 
-ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callbacks) {
+namespace {
+constexpr std::array<const char*, 7> kModeFilters = {
+    "all", "time:15", "time:30", "time:60", "words:25", "quote", "zen"
+};
+} // namespace
+
+ftxui::Component HistoryScreen(
+    Storage& storage,
+    std::shared_ptr<ChromeHitBoxes> hitBoxes,
+    HistoryScreenCallbacks callbacks) {
+
     using namespace ftxui;
     using ftxui::Event;
 
     struct HistoryState {
         std::vector<SessionData> sessions;
         int selectedIndex = 0;
+        int filterIndex = 0;
+        std::array<ftxui::Box, kModeFilters.size()> filterBoxes{};
     };
     auto state = std::make_shared<HistoryState>();
 
@@ -35,12 +48,20 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
         return s + std::string(static_cast<size_t>(w - static_cast<int>(s.size())), ' ');
     };
 
-    auto renderer = Renderer(std::function<Element(bool)>([state, fmtDate, pad, &storage](bool) {
+    auto renderer = Renderer(std::function<Element(bool)>([state, hitBoxes, fmtDate, pad, &storage](bool) {
         const auto& th = activeTheme();
 
-        if (auto res = storage.repo().getRecent(50)) {
-            state->sessions = std::move(*res);
+        const std::string_view activeFilter = kModeFilters[static_cast<size_t>(state->filterIndex)];
+        if (activeFilter == "all") {
+            if (auto res = storage.repo().getRecent(50)) {
+                state->sessions = std::move(*res);
+            }
+        } else {
+            if (auto res = storage.repo().getSessionsByMode(activeFilter)) {
+                state->sessions = std::move(*res);
+            }
         }
+
         if (state->sessions.empty()) {
             state->selectedIndex = 0;
         } else if (state->selectedIndex >= static_cast<int>(state->sessions.size())) {
@@ -50,13 +71,31 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
         TopChromeState chrome{};
         chrome.activeTab = 2;
         chrome.showConfigStrip = false;
+        chrome.hitBoxes = hitBoxes.get();
+
+        // Mode filter pill strip
+        Elements filterElems;
+        for (size_t i = 0; i < kModeFilters.size(); ++i) {
+            if (i > 0) filterElems.push_back(text("  "));
+            const bool active = (static_cast<int>(i) == state->filterIndex);
+            filterElems.push_back(
+                text(kModeFilters[i])
+                | color(active ? th.accent : th.sub)
+                | (active ? bold : nothing)
+                | reflect(state->filterBoxes[i]));
+        }
+        auto filterRow = hbox(Elements{
+            applyPanelBg(hbox(Elements{text(" "), hbox(std::move(filterElems)), text(" ")})),
+            filler(),
+            text(std::to_string(state->sessions.size()) + " sessions") | color(th.sub),
+        });
 
         Element body;
         if (state->sessions.empty()) {
-            body = text("(no sessions recorded yet — finish a test to see history)")
+            body = text("(no sessions matching '" + std::string(activeFilter) + "')")
                    | color(th.sub) | center | flex;
         } else {
-            const int visible = (detectLayoutTier() == LayoutTier::Compact) ? 10 : 14;
+            const int visible = (detectLayoutTier() == LayoutTier::Compact) ? 9 : 13;
             const int n = static_cast<int>(state->sessions.size());
             const int sel = state->selectedIndex;
             int start = std::max(0, sel - visible / 2);
@@ -108,18 +147,42 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
             contain(vbox(Elements{
                 renderTopChrome(chrome),
                 text(""),
+                std::move(filterRow),
+                text(""),
                 std::move(body),
             }) | flex),
-            footer({"↑↓ / j k: navigate", "Del / d: delete", "F1 / Esc: back to typing"}),
+            footer({"←→: filter mode", "↑↓: navigate", "Del / d: delete", "F1 / Esc: back"}),
         }) | flex);
     }));
 
     auto onMain = callbacks.onMain;
     return renderer | CatchEvent(std::function<bool(Event)>([state, &storage, onMain](Event event) {
+        if (event.is_mouse() && event.mouse().button == Mouse::Left && event.mouse().motion == Mouse::Pressed) {
+            for (size_t i = 0; i < kModeFilters.size(); ++i) {
+                if (state->filterBoxes[i].Contain(event.mouse().x, event.mouse().y)) {
+                    state->filterIndex = static_cast<int>(i);
+                    state->selectedIndex = 0;
+                    return true;
+                }
+            }
+        }
+
         if (event == Event::Escape || event == Event::CtrlG) {
             if (onMain) onMain();
             return true;
         }
+        if (event == Event::ArrowLeft || event == Event::Character('h')) {
+            state->filterIndex = (state->filterIndex - 1 + static_cast<int>(kModeFilters.size())) %
+                                 static_cast<int>(kModeFilters.size());
+            state->selectedIndex = 0;
+            return true;
+        }
+        if (event == Event::ArrowRight || event == Event::Character('l')) {
+            state->filterIndex = (state->filterIndex + 1) % static_cast<int>(kModeFilters.size());
+            state->selectedIndex = 0;
+            return true;
+        }
+
         const int n = static_cast<int>(state->sessions.size());
         if (n == 0) return false;
 

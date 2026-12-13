@@ -31,6 +31,10 @@ struct Paths {
         return dir / "sessions.db";
     }
 
+    static std::filesystem::path settingsFile() {
+        return userDataDir() / "settings.ini";
+    }
+
     static std::filesystem::path contentDbDir() {
         return userDataDir() / "content";
     }

@@ -26,7 +26,7 @@ std::shared_ptr<IContentProvider> ContentSource::makeProvider(
     const std::filesystem::path& sentencesDb,
     const std::filesystem::path& wordsDb,
     const std::filesystem::path& filePath,
-    size_t limitOverride) {
+    const ContentFilter& filter) {
 
     Result<std::shared_ptr<IContentProvider>> res = makeError(ErrorCode::InvalidArgument);
 
@@ -34,34 +34,49 @@ std::shared_ptr<IContentProvider> ContentSource::makeProvider(
         case ContentType::Sentences: {
             ContentQuery q{};
             q.mode = ContentMode::Sentences;
-            // Default to 5 sentences (~60-90 words) instead of 300 sentences (~5000 words)!
-            q.limit = limitOverride > 0 ? limitOverride : 5;
+            q.limit = filter.limitOverride > 0 ? filter.limitOverride : 5;
+            if (!filter.difficulty.empty() && filter.difficulty != "all") {
+                q.difficulty = filter.difficulty;
+            }
             res = makeSqliteContentProvider(sentencesDb.string(), std::move(q));
             break;
         }
         case ContentType::CommonWords: {
             ContentQuery q{};
             q.mode = ContentMode::CommonWords;
-            q.limit = limitOverride > 0 ? limitOverride : 60;
-            q.minWordLength = 3;
-            q.maxWordLength = 8;
+            q.limit = filter.limitOverride > 0 ? filter.limitOverride : 60;
+            q.minWordLength = filter.minWordLength;
+            q.maxWordLength = filter.maxWordLength;
             res = makeSqliteContentProvider(wordsDb.string(), std::move(q));
             break;
         }
         case ContentType::RandomWords: {
             ContentQuery q{};
             q.mode = ContentMode::RandomWords;
-            q.limit = limitOverride > 0 ? limitOverride : 60;
-            q.minWordLength = 3;
-            q.maxWordLength = 12;
+            q.limit = filter.limitOverride > 0 ? filter.limitOverride : 60;
+            q.minWordLength = filter.minWordLength;
+            q.maxWordLength = filter.maxWordLength;
             res = makeSqliteContentProvider(wordsDb.string(), std::move(q));
             break;
         }
-        case ContentType::File: {
+        case ContentType::WeakKeys: {
             ContentQuery q{};
-            q.mode = ContentMode::Sentences;
-            q.limit = limitOverride > 0 ? limitOverride : 20;
-            res = makeFileProvider(filePath.string(), std::move(q));
+            q.mode = ContentMode::RandomWords;
+            q.limit = 180; // Larger candidate pool so weak-key filter finds plenty of matches
+            q.minWordLength = filter.minWordLength;
+            q.maxWordLength = filter.maxWordLength;
+            auto baseRes = makeSqliteContentProvider(wordsDb.string(), std::move(q));
+            auto base = baseRes ? std::move(*baseRes) : makeProvider();
+            res = makeWeakKeyProvider(std::move(base), filter.weakKeys);
+            break;
+        }
+        case ContentType::File: {
+            if (!filePath.empty()) {
+                ContentQuery q{};
+                q.mode = ContentMode::Sentences;
+                q.limit = filter.limitOverride > 0 ? filter.limitOverride : 20;
+                res = makeFileProvider(filePath.string(), std::move(q));
+            }
             break;
         }
     }
@@ -74,6 +89,7 @@ std::string_view ContentSource::label(ContentType type) {
         case ContentType::Sentences:   return "sentences";
         case ContentType::CommonWords: return "common";
         case ContentType::RandomWords: return "random";
+        case ContentType::WeakKeys:    return "weak-keys";
         case ContentType::File:        return "file";
     }
     return "";

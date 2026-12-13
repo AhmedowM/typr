@@ -48,7 +48,12 @@ namespace {
 
 } // namespace
 
-ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsScreenCallbacks callbacks) {
+ftxui::Component ResultsScreen(
+    EngineBridge& engine,
+    Storage& storage,
+    std::shared_ptr<ChromeHitBoxes> hitBoxes,
+    ResultsScreenCallbacks callbacks) {
+
     using namespace ftxui;
     using ftxui::Event;
 
@@ -58,24 +63,27 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
     auto onNext = callbacks.onNext;
     auto onMain = callbacks.onMain;
 
-    auto renderer = Renderer(std::function<Element(bool)>([enginePtr, storagePtr](bool) {
+    auto renderer = Renderer(std::function<Element(bool)>([enginePtr, storagePtr, hitBoxes](bool) {
         const auto& th = activeTheme();
         const LayoutTier tier = detectLayoutTier();
         const auto snap = enginePtr->engine().snapshotView();
         const auto& stats = snap.stats;
         const auto& tm = enginePtr->engine().testMode();
+        const bool failed = (snap.finishReason == FinishReason::Failed);
 
         TopChromeState chrome{};
         chrome.activeTab = 1;
         chrome.testMode = tm;
         chrome.showConfigStrip = false;
+        chrome.hitBoxes = hitBoxes.get();
 
-        // Check if personal best
         bool isPB = false;
-        if (auto bestRes = storagePtr->repo().getBestWpm(); bestRes && bestRes->has_value()) {
-            isPB = stats.wpm >= (*bestRes)->wpm && stats.wpm > 0.0;
-        } else {
-            isPB = stats.wpm > 0.0;
+        if (!failed && stats.wpm > 0.0) {
+            if (auto bestRes = storagePtr->repo().getBestWpmByMode(tm.label()); bestRes && bestRes->has_value()) {
+                isPB = stats.wpm >= (*bestRes)->wpm;
+            } else {
+                isPB = true;
+            }
         }
 
         const std::string wpmStr = std::to_string(static_cast<int>(stats.wpm));
@@ -85,20 +93,23 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
         if (tier == LayoutTier::Compact) {
             heroCol = hbox(Elements{
                 text("wpm ") | color(th.sub),
-                text(wpmStr) | bold | color(th.accent),
+                text(wpmStr) | bold | color(failed ? th.error : th.accent),
                 text("   acc ") | color(th.sub),
-                text(accStr) | bold | color(th.accent),
-                isPB ? (text("   ★ PB") | bold | color(th.accent)) : emptyElement(),
+                text(accStr) | bold | color(failed ? th.error : th.accent),
+                failed ? (text("   ✗ FAILED") | bold | color(th.error))
+                       : (isPB ? (text("   ★ PB") | bold | color(th.accent)) : emptyElement()),
             }) | center;
         } else {
             Elements heroItems;
-            if (isPB) {
+            if (failed) {
+                heroItems.push_back(text("✗ FAILED (challenge rule)") | bold | color(th.error));
+            } else if (isPB) {
                 heroItems.push_back(text("★ new personal best") | bold | color(th.accent));
             }
             heroItems.push_back(text("wpm") | color(th.sub));
-            heroItems.push_back(BigText::render(wpmStr, th.accent, true, false));
+            heroItems.push_back(BigText::render(wpmStr, failed ? th.error : th.accent, true, false));
             heroItems.push_back(text("acc") | color(th.sub));
-            heroItems.push_back(BigText::render(accStr, th.accent, true, false));
+            heroItems.push_back(BigText::render(accStr, failed ? th.error : th.accent, true, false));
             heroCol = vbox(std::move(heroItems)) | size(WIDTH, GREATER_THAN, 18);
         }
 
@@ -153,7 +164,7 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
                 std::move(metaRow),
                 filler(),
             }) | flex),
-            footer({"Tab: restart", "Enter: next", "F2: history", "F3: stats", "Esc: type"}),
+            footer({"Tab: restart", "Enter: next", "F2: history", "F3: stats", "F4: settings"}),
         }) | flex);
     }));
 

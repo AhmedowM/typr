@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../components/SettingsBar.hpp"
+
 #include <ftxui/component/component.hpp>
 #include <functional>
 #include <memory>
@@ -17,6 +19,10 @@ struct ResultsScreenCallbacks {
     std::function<void()> onMain;
 };
 
-ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsScreenCallbacks callbacks);
+ftxui::Component ResultsScreen(
+    EngineBridge& engine,
+    Storage& storage,
+    std::shared_ptr<ChromeHitBoxes> hitBoxes,
+    ResultsScreenCallbacks callbacks);
 
-}
+} // namespace typr::ui
