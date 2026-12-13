@@ -28,7 +28,6 @@ extern "C" {
 typedef struct TyprEngine TyprEngine;                   ///< Opaque typing engine handle.
 typedef struct TyprContentProvider TyprContentProvider; ///< Opaque content provider handle.
 typedef struct TyprRepository TyprRepository;           ///< Opaque session repository handle.
-typedef struct TyprLogger TyprLogger;                   ///< Opaque logger handle.
 typedef struct TyprSnapshot TyprSnapshot;               ///< Opaque owned snapshot handle.
 
 /* ── Enumerations ───────────────────────────────────────────────────────────── */
@@ -50,34 +49,55 @@ typedef enum TyprErrorCode {
     TYPR_ERROR_UNKNOWN
 } TyprErrorCode;
 
-/** @brief Typing mode controlling keystroke advancement and backspace. */
-typedef enum TyprEngineMode {
-    TYPR_MODE_STRICT = 0, ///< Incorrect keys do not advance cursor; backspace is a no-op.
-    TYPR_MODE_FLOW        ///< Incorrect keys advance cursor; backspace undoes.
-} TyprEngineMode;
+/** @brief Primary test mode determining what content is typed and what finishes a session. */
+typedef enum TyprTestModeKind {
+    TYPR_TEST_TIME = 0, ///< Fixed countdown duration; refills words continuously.
+    TYPR_TEST_WORDS,    ///< Fixed word count; finishes on the last word.
+    TYPR_TEST_QUOTE,    ///< Single quote/passage with optional attribution metadata.
+    TYPR_TEST_ZEN       ///< Free-form typing with no target text.
+} TyprTestModeKind;
 
-/** @brief Controls when the session timer starts counting. */
-typedef enum TyprTimerStart {
-    TYPR_TIMER_ON_START = 0, ///< Start timing immediately in typr_engine_start().
-    TYPR_TIMER_ON_FIRST_KEY  ///< Start timing on the first keystroke.
-} TyprTimerStart;
+/** @brief Error advancement policy (Monkeytype-compatible). */
+typedef enum TyprStopOnError {
+    TYPR_STOP_ON_ERROR_OFF = 0, ///< Incorrect keys advance; Space advances past any word.
+    TYPR_STOP_ON_ERROR_LETTER,  ///< Incorrect keys do not advance the caret.
+    TYPR_STOP_ON_ERROR_WORD     ///< Space cannot advance past an erroneous/incomplete word.
+} TyprStopOnError;
 
-/** @brief Operational state of a @ref TyprEngine. */
+/** @brief Backspace restriction policy (Monkeytype-compatible). */
+typedef enum TyprConfidenceMode {
+    TYPR_CONFIDENCE_OFF = 0, ///< Free backspacing including previous erroneous words.
+    TYPR_CONFIDENCE_ON,      ///< Backspace allowed within active word only.
+    TYPR_CONFIDENCE_MAX      ///< Backspace completely disabled.
+} TyprConfidenceMode;
+
+/** @brief Algebraic operational state of a @ref TyprEngine. */
 typedef enum TyprEngineState {
     TYPR_STATE_IDLE = 0,
+    TYPR_STATE_READY,
     TYPR_STATE_RUNNING,
     TYPR_STATE_PAUSED,
+    TYPR_STATE_FINISHED,
     TYPR_STATE_ERROR
 } TyprEngineState;
 
-/** @brief Reason why the last typing session ended. */
-typedef enum TyprStopCause {
-    TYPR_STOP_NONE = 0,
-    TYPR_STOP_TIMEOUT,
-    TYPR_STOP_FINISHED,
-    TYPR_STOP_USER,
-    TYPR_STOP_ERROR
-} TyprStopCause;
+/** @brief Reason why a typing session finished. */
+typedef enum TyprFinishReason {
+    TYPR_FINISH_NONE = 0,
+    TYPR_FINISH_COMPLETED,
+    TYPR_FINISH_TIMED_OUT,
+    TYPR_FINISH_STOPPED,
+    TYPR_FINISH_ERROR
+} TyprFinishReason;
+
+/** @brief Evaluation state of a single character slot inside a word. */
+typedef enum TyprCharState {
+    TYPR_CHAR_PENDING = 0,
+    TYPR_CHAR_CORRECT,
+    TYPR_CHAR_INCORRECT,
+    TYPR_CHAR_EXTRA,
+    TYPR_CHAR_MISSED
+} TyprCharState;
 
 /** @brief Content selection strategy for file and database providers. */
 typedef enum TyprContentMode {
@@ -90,83 +110,131 @@ typedef enum TyprContentMode {
 typedef enum TyprLogLevel {
     TYPR_LOG_DEBUG = 0,
     TYPR_LOG_INFO,
-    TYPR_LOG_WARNING,
-    TYPR_LOG_ERROR,
-    TYPR_LOG_NONE
+    TYPR_LOG_WARN,
+    TYPR_LOG_ERROR
 } TyprLogLevel;
 
 /** @brief Discriminator for @ref TyprEvent notifications. */
 typedef enum TyprEventType {
-    TYPR_EVENT_STARTED = 0,
-    TYPR_EVENT_STOPPED,
+    TYPR_EVENT_READY = 0,
+    TYPR_EVENT_STARTED,
     TYPR_EVENT_PAUSED,
     TYPR_EVENT_RESUMED,
-    TYPR_EVENT_TIMEOUT,
     TYPR_EVENT_FINISHED,
     TYPR_EVENT_KEYSTROKE,
+    TYPR_EVENT_WORD_COMPLETED,
     TYPR_EVENT_BACKSPACE,
-    TYPR_EVENT_SEGMENT_COMPLETED,
     TYPR_EVENT_ERROR
 } TyprEventType;
 
 /* ── Value Structs ──────────────────────────────────────────────────────────── */
 
-/** @brief Session metrics snapshot. */
+/** @brief Four-way Monkeytype character breakdown. */
+typedef struct TyprCharStats {
+    uint32_t correct;
+    uint32_t incorrect;
+    uint32_t extra;
+    uint32_t missed;
+} TyprCharStats;
+
+/** @brief One-second telemetry sample for WPM/error graphs. */
+typedef struct TyprTimelineSample {
+    uint32_t second;
+    double wpm;
+    double raw_wpm;
+    uint32_t errors;
+} TyprTimelineSample;
+
+/** @brief Per-codepoint accuracy and inter-keystroke latency telemetry. */
+typedef struct TyprKeyStat {
+    uint32_t codepoint;
+    uint32_t hits;
+    uint32_t misses;
+    double total_latency_ms;
+} TyprKeyStat;
+
+/** @brief Session metrics summary. */
 typedef struct TyprSessionStats {
-    char timestamp[24];           ///< UTC ISO-8601 timestamp ("YYYY-MM-DDTHH:MM:SS").
-    int64_t duration_ms;          ///< Elapsed session time in milliseconds.
-    uint32_t correct_keystrokes;  ///< Correctly typed keystrokes.
-    uint32_t incorrect_keystrokes;///< Incorrectly typed keystrokes.
-    uint32_t total_keystrokes;    ///< Total keystrokes recorded.
-    double accuracy;              ///< Accuracy percentage in [0, 100].
-    double wpm;                   ///< Accuracy-adjusted words per minute.
-    double wpm_raw;               ///< Unadjusted words per minute.
+    char timestamp[24];            ///< UTC ISO-8601 timestamp ("YYYY-MM-DDTHH:MM:SS").
+    int64_t duration_ms;           ///< Active elapsed typing time in milliseconds.
+    TyprCharStats chars;           ///< Four-way character breakdown.
+    uint32_t correct_keystrokes;   ///< Matching keystrokes.
+    uint32_t incorrect_keystrokes; ///< Mistyped keystrokes.
+    uint32_t total_keystrokes;     ///< Total keystrokes recorded.
+    double accuracy;               ///< Accuracy percentage in [0, 100].
+    double wpm;                    ///< Net WPM.
+    double wpm_raw;                ///< Raw WPM.
+    double consistency;            ///< WPM consistency percentage in [0, 100].
 } TyprSessionStats;
 
 /** @brief Persisted session record for @ref TyprRepository operations. */
 typedef struct TyprSessionData {
-    int64_t id;                   ///< Unique record ID (0 = unsaved).
-    char timestamp[24];           ///< UTC ISO-8601 timestamp.
-    char mode[16];                ///< Mode label ("strict" or "flow").
-    int64_t total_chars;          ///< Total keystrokes recorded.
-    int64_t correct_chars;        ///< Correctly typed keystrokes.
-    int64_t duration_ms;          ///< Session duration in milliseconds.
-    double wpm;                   ///< Adjusted WPM.
-    double wpm_raw;               ///< Raw WPM.
-    double accuracy;              ///< Accuracy percentage.
+    int64_t id;             ///< Unique record ID (0 = unsaved).
+    char timestamp[24];     ///< UTC ISO-8601 timestamp.
+    char mode[24];          ///< Canonical mode label (e.g. "time:30", "words:25", "quote", "zen").
+    int64_t correct_chars;  ///< Correct characters.
+    int64_t incorrect_chars;///< Incorrect characters.
+    int64_t extra_chars;    ///< Extra overflow characters.
+    int64_t missed_chars;   ///< Missed skipped characters.
+    int64_t duration_ms;    ///< Session duration in milliseconds.
+    double wpm;             ///< Net WPM.
+    double wpm_raw;         ///< Raw WPM.
+    double accuracy;        ///< Accuracy percentage.
+    double consistency;     ///< Consistency percentage.
 } TyprSessionData;
+
+/** @brief Orthogonal test mode specification. */
+typedef struct TyprTestMode {
+    TyprTestModeKind kind;     ///< Mode kind.
+    uint32_t duration_seconds; ///< Countdown duration when kind == TYPR_TEST_TIME.
+    size_t word_count;         ///< Target word count when kind == TYPR_TEST_WORDS.
+} TyprTestMode;
+
+/** @brief Modifiers applied to generated word streams. */
+typedef struct TyprTextModifiers {
+    bool punctuation; ///< Inject capitalization and punctuation.
+    bool numbers;     ///< Inject realistic numbers.
+    uint64_t seed;    ///< Deterministic PRNG seed (0 = random).
+} TyprTextModifiers;
 
 /** @brief Query filters for file and SQLite content providers. */
 typedef struct TyprContentQuery {
-    TyprContentMode mode;         ///< Selection mode.
-    size_t limit;                 ///< Maximum rows/words per chunk (0 = default 300).
-    const char* difficulty;       ///< Optional difficulty filter (NULL = all).
-    size_t min_word_length;       ///< Minimum word length (0 = unbounded).
-    size_t max_word_length;       ///< Maximum word length (0 = unbounded).
+    TyprContentMode mode;   ///< Selection mode.
+    size_t limit;           ///< Maximum rows/words per chunk (0 = default 300).
+    const char* difficulty; ///< Optional difficulty filter (NULL = all).
+    size_t min_word_length; ///< Minimum word length (0 = unbounded).
+    size_t max_word_length; ///< Maximum word length (0 = unbounded).
 } TyprContentQuery;
+
+/** @brief Lightweight log callback signature. */
+typedef void (*TyprLogCallback)(TyprLogLevel level, const char* message, void* user_data);
 
 /** @brief Configuration passed to @ref typr_engine_create(). */
 typedef struct TyprEngineConfig {
-    TyprEngineMode mode;                   ///< Typing mode.
-    uint16_t timeout_seconds;              ///< Session timeout in seconds (0 = unlimited).
-    TyprTimerStart timer_start;            ///< When timing begins.
-    bool continuous_segments;              ///< Auto-load next chunk on segment completion.
-    TyprContentProvider* content_provider; ///< Required content provider.
+    TyprTestMode test_mode;                ///< Orthogonal test mode.
+    TyprStopOnError stop_on_error;         ///< Error advancement policy.
+    TyprConfidenceMode confidence_mode;    ///< Backspace restriction policy.
+    TyprTextModifiers modifiers;           ///< Punctuation / numbers modifiers.
+    size_t max_extra_chars;                ///< Max overflow chars per word (0 = default 20).
+    TyprContentProvider* content_provider; ///< Content provider (NULL allowed for Zen mode).
     TyprRepository* auto_save_repo;        ///< Optional repository for auto-save.
-    bool auto_save_enabled;                ///< Enable auto-save on session end.
-    TyprLogger* logger;                    ///< Optional logger.
+    bool auto_save_enabled;                ///< Auto-save on completion/timeout/stop.
+    TyprLogCallback log_callback;          ///< Optional log callback.
+    void* log_user_data;                   ///< User pointer forwarded to @ref log_callback.
 } TyprEngineConfig;
 
 /** @brief Event payload delivered to a @ref TyprEventCallback. */
 typedef struct TyprEvent {
-    TyprEventType type;       ///< Event discriminator.
-    TyprStopCause stop_cause; ///< Valid for TYPR_EVENT_STOPPED.
-    TyprErrorCode error_code; ///< Valid for TYPR_EVENT_ERROR.
-    uint32_t typed_cp;        ///< Valid for TYPR_EVENT_KEYSTROKE.
-    uint32_t expected_cp;     ///< Valid for TYPR_EVENT_KEYSTROKE.
-    size_t index;             ///< Cursor/segment index for keystroke, backspace, or segment events.
-    bool flag;                ///< Keystroke correctness or backspace erased-error flag.
-    TyprSessionStats stats;   ///< Valid for STOPPED, TIMEOUT, FINISHED.
+    TyprEventType type;            ///< Event discriminator.
+    TyprFinishReason finish_reason;///< Valid for TYPR_EVENT_FINISHED.
+    TyprErrorCode error_code;      ///< Valid for TYPR_EVENT_ERROR.
+    uint32_t typed_cp;             ///< Valid for TYPR_EVENT_KEYSTROKE.
+    uint32_t expected_cp;          ///< Valid for TYPR_EVENT_KEYSTROKE.
+    size_t word_index;             ///< Word index for keystroke, word-completed, or backspace events.
+    size_t char_index;             ///< Character index for keystroke or backspace events.
+    bool flag;                     ///< Correctness (keystroke/word) or erased_word (backspace).
+    bool is_extra;                 ///< Valid for TYPR_EVENT_KEYSTROKE.
+    TyprSessionStats stats;        ///< Valid for TYPR_EVENT_FINISHED.
 } TyprEvent;
 
 /** @brief Event listener callback signature for @ref typr_engine_on_event(). */
@@ -174,41 +242,27 @@ typedef void (*TyprEventCallback)(const TyprEvent* event, void* user_data);
 
 /* ── Diagnostics & Version ──────────────────────────────────────────────────── */
 
-/** @brief Return the runtime library version string (e.g. "0.6.2"). */
 TYPR_API const char* typr_version(void);
-
-/** @brief Return a human-readable label for a @ref TyprErrorCode. */
 TYPR_API const char* typr_error_to_string(TyprErrorCode code);
-
-/** @brief Return the thread-local diagnostic message from the last failed call on this thread. */
 TYPR_API const char* typr_last_error(void);
-
-/* ── Logger ─────────────────────────────────────────────────────────────────── */
-
-TYPR_API TyprLogger* typr_logger_create(TyprLogLevel level, bool enable_stdout);
-TYPR_API void typr_logger_destroy(TyprLogger* logger);
-TYPR_API void typr_logger_set_level(TyprLogger* logger, TyprLogLevel level);
-TYPR_API TyprLogLevel typr_logger_get_level(const TyprLogger* logger);
-TYPR_API void typr_logger_log(TyprLogger* logger, TyprLogLevel level, const char* message);
-TYPR_API TyprErrorCode typr_logger_add_file(TyprLogger* logger, const char* filepath);
-TYPR_API void typr_logger_set_stdout(TyprLogger* logger, bool enable);
 
 /* ── Content Providers ──────────────────────────────────────────────────────── */
 
 TYPR_API TyprContentProvider* typr_content_from_string(const char* text);
+TYPR_API TyprContentProvider* typr_content_from_quote(const char* text, const char* source, const char* author);
 TYPR_API TyprContentProvider* typr_content_from_file(const char* filepath, const TyprContentQuery* query);
 TYPR_API TyprContentProvider* typr_content_from_sqlite(const char* db_path, const TyprContentQuery* query);
 TYPR_API void typr_content_destroy(TyprContentProvider* provider);
 TYPR_API void typr_content_reset(TyprContentProvider* provider);
 TYPR_API bool typr_content_is_exhausted(const TyprContentProvider* provider);
-TYPR_API void typr_content_set_logger(TyprContentProvider* provider, TyprLogger* logger);
+TYPR_API void typr_content_set_log_callback(TyprContentProvider* provider, TyprLogCallback cb, void* user_data);
 
 /* ── Repository ─────────────────────────────────────────────────────────────── */
 
 TYPR_API TyprRepository* typr_repo_create_memory(void);
 TYPR_API TyprRepository* typr_repo_open_sqlite(const char* db_path);
 TYPR_API void typr_repo_destroy(TyprRepository* repo);
-TYPR_API void typr_repo_set_logger(TyprRepository* repo, TyprLogger* logger);
+TYPR_API void typr_repo_set_log_callback(TyprRepository* repo, TyprLogCallback cb, void* user_data);
 
 TYPR_API int64_t typr_repo_save_session(TyprRepository* repo, const TyprSessionData* data);
 TYPR_API bool typr_repo_get_session(const TyprRepository* repo, int64_t id, TyprSessionData* out_data);
@@ -221,11 +275,6 @@ TYPR_API TyprErrorCode typr_repo_clear_all(TyprRepository* repo);
 TYPR_API bool typr_repo_get_best_wpm(const TyprRepository* repo, TyprSessionData* out_data);
 TYPR_API bool typr_repo_get_best_raw_wpm(const TyprRepository* repo, TyprSessionData* out_data);
 TYPR_API double typr_repo_get_average_wpm(const TyprRepository* repo);
-
-/**
- * @brief Free a @ref TyprSessionData array returned by @ref typr_repo_get_all,
- *        @ref typr_repo_get_recent, or @ref typr_repo_get_by_mode.
- */
 TYPR_API void typr_sessions_free(TyprSessionData* sessions);
 
 /* ── Engine ─────────────────────────────────────────────────────────────────── */
@@ -243,42 +292,55 @@ TYPR_API void typr_engine_tick(TyprEngine* engine);
 TYPR_API void typr_engine_key_press(TyprEngine* engine, uint32_t codepoint);
 TYPR_API void typr_engine_key_press_utf8(TyprEngine* engine, const char* utf8_char);
 TYPR_API void typr_engine_backspace(TyprEngine* engine);
+TYPR_API void typr_engine_backspace_word(TyprEngine* engine);
 
 TYPR_API TyprEngineState typr_engine_get_state(const TyprEngine* engine);
-TYPR_API TyprStopCause typr_engine_get_stop_cause(const TyprEngine* engine);
+TYPR_API TyprFinishReason typr_engine_get_finish_reason(const TyprEngine* engine);
+TYPR_API int64_t typr_engine_remaining_ms(const TyprEngine* engine);
 TYPR_API TyprSessionStats typr_engine_get_stats(const TyprEngine* engine);
 
-TYPR_API void typr_engine_set_mode(TyprEngine* engine, TyprEngineMode mode);
-TYPR_API TyprEngineMode typr_engine_get_mode(const TyprEngine* engine);
-TYPR_API void typr_engine_set_timeout(TyprEngine* engine, uint16_t timeout_seconds);
-TYPR_API uint16_t typr_engine_get_timeout(const TyprEngine* engine);
+TYPR_API void typr_engine_set_test_mode(TyprEngine* engine, TyprTestMode mode);
+TYPR_API TyprTestMode typr_engine_get_test_mode(const TyprEngine* engine);
+TYPR_API void typr_engine_set_stop_on_error(TyprEngine* engine, TyprStopOnError policy);
+TYPR_API TyprStopOnError typr_engine_get_stop_on_error(const TyprEngine* engine);
+TYPR_API void typr_engine_set_confidence_mode(TyprEngine* engine, TyprConfidenceMode mode);
+TYPR_API TyprConfidenceMode typr_engine_get_confidence_mode(const TyprEngine* engine);
+TYPR_API void typr_engine_set_modifiers(TyprEngine* engine, TyprTextModifiers modifiers);
+TYPR_API TyprTextModifiers typr_engine_get_modifiers(const TyprEngine* engine);
 TYPR_API void typr_engine_set_content_provider(TyprEngine* engine, TyprContentProvider* provider);
 TYPR_API void typr_engine_set_auto_save(TyprEngine* engine, TyprRepository* repo, bool enabled);
-TYPR_API void typr_engine_set_logger(TyprEngine* engine, TyprLogger* logger);
+TYPR_API void typr_engine_set_log_callback(TyprEngine* engine, TyprLogCallback cb, void* user_data);
 
-/**
- * @brief Register an event listener on @p engine.
- * @return Non-zero subscription ID on success, or 0 on failure.
- */
 TYPR_API uint64_t typr_engine_on_event(TyprEngine* engine, TyprEventCallback callback, void* user_data);
-
-/** @brief Disconnect a listener previously registered with @ref typr_engine_on_event(). */
 TYPR_API void typr_engine_off_event(TyprEngine* engine, uint64_t subscription_id);
 
 /* ── Snapshot ───────────────────────────────────────────────────────────────── */
 
-/** @brief Capture an owned snapshot of @p engine; free with @ref typr_snapshot_destroy(). */
 TYPR_API TyprSnapshot* typr_engine_get_snapshot(const TyprEngine* engine);
 TYPR_API void typr_snapshot_destroy(TyprSnapshot* snapshot);
 
-TYPR_API const char* typr_snapshot_text(const TyprSnapshot* snapshot);
-TYPR_API size_t typr_snapshot_length(const TyprSnapshot* snapshot);
-TYPR_API size_t typr_snapshot_cursor_index(const TyprSnapshot* snapshot);
-TYPR_API uint32_t typr_snapshot_expected_char(const TyprSnapshot* snapshot);
-TYPR_API bool typr_snapshot_is_incorrect_at(const TyprSnapshot* snapshot, size_t index);
+TYPR_API size_t typr_snapshot_word_count(const TyprSnapshot* snapshot);
+TYPR_API size_t typr_snapshot_active_word_index(const TyprSnapshot* snapshot);
+TYPR_API size_t typr_snapshot_active_char_index(const TyprSnapshot* snapshot);
+TYPR_API const char* typr_snapshot_word_target(const TyprSnapshot* snapshot, size_t word_index);
+TYPR_API const char* typr_snapshot_word_typed(const TyprSnapshot* snapshot, size_t word_index);
+TYPR_API size_t typr_snapshot_word_display_length(const TyprSnapshot* snapshot, size_t word_index);
+TYPR_API TyprCharState typr_snapshot_word_char_state(const TyprSnapshot* snapshot, size_t word_index, size_t char_index);
+TYPR_API bool typr_snapshot_word_is_completed(const TyprSnapshot* snapshot, size_t word_index);
+TYPR_API bool typr_snapshot_word_is_correct(const TyprSnapshot* snapshot, size_t word_index);
+
+TYPR_API const char* typr_snapshot_quote_source(const TyprSnapshot* snapshot);
+TYPR_API const char* typr_snapshot_quote_author(const TyprSnapshot* snapshot);
+
 TYPR_API TyprSessionStats typr_snapshot_stats(const TyprSnapshot* snapshot);
 TYPR_API TyprEngineState typr_snapshot_state(const TyprSnapshot* snapshot);
-TYPR_API TyprStopCause typr_snapshot_stop_cause(const TyprSnapshot* snapshot);
+TYPR_API TyprFinishReason typr_snapshot_finish_reason(const TyprSnapshot* snapshot);
+
+TYPR_API size_t typr_snapshot_timeline_count(const TyprSnapshot* snapshot);
+TYPR_API TyprTimelineSample typr_snapshot_timeline_at(const TyprSnapshot* snapshot, size_t index);
+
+TYPR_API size_t typr_snapshot_key_stat_count(const TyprSnapshot* snapshot);
+TYPR_API TyprKeyStat typr_snapshot_key_stat_at(const TyprSnapshot* snapshot, size_t index);
 
 #ifdef __cplusplus
 }

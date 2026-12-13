@@ -192,9 +192,9 @@ struct Engine::Impl {
 
     // Timing state
     bool timerStarted = false;
-    Clock::time_point startTime{};
-    Clock::time_point pauseStart{};
-    Clock::time_point lastKeystrokeTime{};
+    IClock::TimePoint startTime{};
+    IClock::TimePoint pauseStart{};
+    IClock::TimePoint lastKeystrokeTime{};
     std::chrono::nanoseconds accumulatedPaused{0};
     std::chrono::milliseconds frozenDuration{0};
 

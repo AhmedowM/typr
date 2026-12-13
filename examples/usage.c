@@ -6,7 +6,15 @@
 static void on_event(const TyprEvent* ev, void* user_data) {
     (void)user_data;
     if (ev->type == TYPR_EVENT_FINISHED) {
-        printf("Finished! WPM=%.1f Accuracy=%.1f%%\n", ev->stats.wpm, ev->stats.accuracy);
+        printf("Finished! WPM=%.1f Raw=%.1f Accuracy=%.1f%% Consistency=%.1f%% (%u/%u/%u/%u)\n",
+               ev->stats.wpm,
+               ev->stats.wpm_raw,
+               ev->stats.accuracy,
+               ev->stats.consistency,
+               ev->stats.chars.correct,
+               ev->stats.chars.incorrect,
+               ev->stats.chars.extra,
+               ev->stats.chars.missed);
     }
 }
 
@@ -20,8 +28,10 @@ int main(void) {
     }
 
     TyprEngineConfig cfg = {0};
-    cfg.mode = TYPR_MODE_STRICT;
-    cfg.timer_start = TYPR_TIMER_ON_FIRST_KEY;
+    cfg.test_mode.kind = TYPR_TEST_WORDS;
+    cfg.test_mode.word_count = 2;
+    cfg.stop_on_error = TYPR_STOP_ON_ERROR_OFF;
+    cfg.confidence_mode = TYPR_CONFIDENCE_OFF;
     cfg.content_provider = provider;
 
     TyprEngine* engine = typr_engine_create(&cfg);
