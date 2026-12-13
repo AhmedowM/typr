@@ -1,13 +1,11 @@
 #include <typr.hpp>
 
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 #include <memory>
 #include <string>
-#include <thread>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -25,258 +23,288 @@ int g_failed = 0;
 class FakeClock final : public typr::IClock {
 public:
     explicit FakeClock(TimePoint start = TimePoint{}) : m_now(start) {}
-
     [[nodiscard]] TimePoint now() const noexcept override { return m_now; }
-
-    void advance(std::chrono::milliseconds delta) noexcept { m_now += delta; }
+    void advance(std::chrono::milliseconds ms) noexcept { m_now += ms; }
 
 private:
     TimePoint m_now;
 };
 
-class MultiChunkProvider final : public typr::IContentProvider {
-public:
-    explicit MultiChunkProvider(std::vector<std::string> chunks)
-        : m_chunks(std::move(chunks)) {}
-
-    [[nodiscard]] typr::Result<std::string> nextChunk() override {
-        if (m_index >= m_chunks.size()) {
-            return typr::makeError(typr::ErrorCode::EmptyContent, "exhausted");
+void typeString(typr::Engine& engine, std::string_view text, FakeClock* clock = nullptr, int msPerKey = 0) {
+    size_t offset = 0;
+    while (offset < text.size()) {
+        const char32_t cp = typr::utf8::decodeNext(text, offset);
+        engine.keyPress(cp);
+        if (clock && msPerKey > 0) {
+            clock->advance(std::chrono::milliseconds{msPerKey});
         }
-        return m_chunks[m_index++];
     }
-
-    void reset() override { m_index = 0; }
-    [[nodiscard]] bool isExhausted() const noexcept override { return m_index >= m_chunks.size(); }
-
-private:
-    std::vector<std::string> m_chunks;
-    size_t m_index = 0;
-};
-
-void testUtf8() {
-    const std::string sample = "caf\xC3\xA9 \xE2\x80\x94 \xF0\x9F\x9A\x80"; // "café — 🚀"
-    const auto cps = typr::utf8::decodeAll(sample);
-    CHECK(cps.size() == 8);
-    CHECK(cps[3] == U'\u00E9'); // é
-    CHECK(cps[5] == U'\u2014'); // —
-    CHECK(cps[7] == U'\U0001F680'); // 🚀
-    CHECK(typr::utf8::codepointCount(sample) == 8);
-
-    std::string reencoded;
-    for (char32_t cp : cps) {
-        typr::utf8::appendCodepoint(cp, reencoded);
-    }
-    CHECK(reencoded == sample);
 }
 
-void testFormatChunk() {
-    CHECK(typr::formatChunk("", 50).empty());
-    CHECK(typr::formatChunk("hello world", 0).empty());
-    CHECK(typr::formatChunk("  hello world  ", 50) == "hello world");
-    CHECK(typr::formatChunk("First sentence. Second sentence.", 20) == "First sentence.");
-    CHECK(typr::formatChunk("one two three four", 10) == "one two");
+void testTextPipelineAndGenerator() {
+    const std::string raw = "  \t\u201CHello\u201D \u2014  world\u2026\n\r\t it\u2019s  ok \x07 ";
+    const std::string norm = typr::normalizeText(raw);
+    CHECK(norm == "\"Hello\" - world... it's ok");
+
+    const auto tokens = typr::tokenizeWords(raw);
+    CHECK(tokens.size() == 5);
+    CHECK(tokens[0] == "\"Hello\"");
+    CHECK(tokens[1] == "-");
+    CHECK(tokens[2] == "world...");
+    CHECK(tokens[3] == "it's");
+    CHECK(tokens[4] == "ok");
+
+    std::vector<std::string> base = {"the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog"};
+    typr::WordGenerator gen1(typr::TextModifiers{true, true, 42});
+    typr::WordGenerator gen2(typr::TextModifiers{true, true, 42});
+    const auto out1 = gen1.transform(base);
+    const auto out2 = gen2.transform(base);
+    CHECK(out1 == out2);
+    CHECK(!out1.empty());
+    CHECK(out1[0][0] >= 'A' && out1[0][0] <= 'Z');
 }
 
-void testEngineStrictAndUtf8() {
+void testWordsModeExtraMissedAndBackspace() {
     auto clock = std::make_shared<FakeClock>();
-    auto provider = *typr::makeStringProvider("caf\xC3\xA9"); // "café"
+    auto provider = *typr::makeStringProvider("cat dog bird");
+
+    typr::EngineConfig cfg{};
+    cfg.testMode = typr::TestMode::words(3);
+    cfg.stopOnError = typr::StopOnError::Off;
+    cfg.confidenceMode = typr::ConfidenceMode::Off;
+    cfg.contentProvider = provider;
+    cfg.clock = clock;
+
+    auto engine = *typr::Engine::create(std::move(cfg));
+    CHECK(engine.state() == typr::EngineState::Idle);
+
+    CHECK(engine.start().has_value());
+    CHECK(engine.state() == typr::EngineState::Ready);
+
+    // Space while Ready does not start the timer
+    engine.keyPress(' ');
+    CHECK(engine.state() == typr::EngineState::Ready);
+
+    // Word 0 ("cat"): type "caxz" (2 correct, 1 incorrect, 1 extra), then Space
+    typeString(engine, "caxz", clock.get(), 100);
+    CHECK(engine.state() == typr::EngineState::Running);
+    {
+        auto snap = engine.snapshotView();
+        CHECK(snap.words[0].charStateAt(0) == typr::CharState::Correct);
+        CHECK(snap.words[0].charStateAt(1) == typr::CharState::Correct);
+        CHECK(snap.words[0].charStateAt(2) == typr::CharState::Incorrect);
+        CHECK(snap.words[0].charStateAt(3) == typr::CharState::Extra);
+    }
+    engine.keyPress(' ');
+
+    // Backspace from start of Word 1 returns to erroneous Word 0
+    engine.backspacePress();
+    CHECK(engine.snapshotView().activeWordIndex == 0);
+    // Erase 'z' and 'x', retype 't' so Word 0 is now correct
+    engine.backspacePress();
+    engine.backspacePress();
+    engine.keyPress('t');
+    engine.keyPress(' ');
+    CHECK(engine.snapshotView().activeWordIndex == 1);
+    CHECK(engine.snapshotView().words[0].isCorrect());
+
+    // Backspace from start of Word 1 must NOT jump back into already-correct Word 0
+    engine.backspacePress();
+    CHECK(engine.snapshotView().activeWordIndex == 1);
+
+    // Word 1 ("dog"): type "d" then Space -> 'o' and 'g' become Missed
+    engine.keyPress('d');
+    engine.keyPress(' ');
+    {
+        auto snap = engine.snapshotView();
+        CHECK(snap.activeWordIndex == 2);
+        CHECK(snap.words[1].charStateAt(0) == typr::CharState::Correct);
+        CHECK(snap.words[1].charStateAt(1) == typr::CharState::Missed);
+        CHECK(snap.words[1].charStateAt(2) == typr::CharState::Missed);
+    }
+
+    // Word 2 ("bird"): type wrong prefix, test backspaceWord(), then finish
+    typeString(engine, "xyz", clock.get(), 100);
+    engine.backspaceWord();
+    CHECK(engine.snapshotView().activeCharIndex == 0);
+    typeString(engine, "bird", clock.get(), 100);
+
+    // Auto-finishes on final word without needing trailing Space
+    CHECK(engine.state() == typr::EngineState::Finished);
+    CHECK(engine.finishReason() == typr::FinishReason::Completed);
+
+    const auto stats = engine.stats();
+    CHECK(stats.chars.correct > 0);
+    CHECK(stats.chars.missed == 2);
+    CHECK(!stats.keyStats.empty());
+}
+
+void testStopOnErrorAndConfidencePolicies() {
+    auto clock = std::make_shared<FakeClock>();
+    auto provider = *typr::makeStringProvider("ab cd");
+
+    // StopOnError::Letter blocks caret advancement on mistakes
+    {
+        typr::EngineConfig cfg{};
+        cfg.testMode = typr::TestMode::words(2);
+        cfg.stopOnError = typr::StopOnError::Letter;
+        cfg.contentProvider = provider;
+        cfg.clock = clock;
+
+        auto engine = *typr::Engine::create(std::move(cfg));
+        CHECK(engine.start().has_value());
+        engine.keyPress('z'); // wrong
+        CHECK(engine.snapshotView().activeCharIndex == 0);
+        engine.keyPress('a');
+        CHECK(engine.snapshotView().activeCharIndex == 1);
+    }
+
+    // StopOnError::Word blocks Space until current word is correct
+    {
+        provider->reset();
+        typr::EngineConfig cfg{};
+        cfg.testMode = typr::TestMode::words(2);
+        cfg.stopOnError = typr::StopOnError::Word;
+        cfg.confidenceMode = typr::ConfidenceMode::On;
+        cfg.contentProvider = provider;
+        cfg.clock = clock;
+
+        auto engine = *typr::Engine::create(std::move(cfg));
+        CHECK(engine.start().has_value());
+        engine.keyPress('a');
+        engine.keyPress('x');
+        engine.keyPress(' '); // blocked!
+        CHECK(engine.snapshotView().activeWordIndex == 0);
+        engine.backspacePress();
+        engine.keyPress('b');
+        engine.keyPress(' ');
+        CHECK(engine.snapshotView().activeWordIndex == 1);
+    }
+
+    // ConfidenceMode::Max disables backspace completely
+    {
+        provider->reset();
+        typr::EngineConfig cfg{};
+        cfg.testMode = typr::TestMode::words(2);
+        cfg.confidenceMode = typr::ConfidenceMode::Max;
+        cfg.contentProvider = provider;
+        cfg.clock = clock;
+
+        auto engine = *typr::Engine::create(std::move(cfg));
+        CHECK(engine.start().has_value());
+        engine.keyPress('a');
+        engine.backspacePress();
+        engine.backspaceWord();
+        CHECK(engine.snapshotView().activeCharIndex == 1);
+    }
+}
+
+void testTimeModeTimelinePauseAndAutoSave() {
+    auto clock = std::make_shared<FakeClock>();
+    auto provider = *typr::makeStringProvider("one two three four five");
     auto repo = typr::makeMemoryRepository();
 
     typr::EngineConfig cfg{};
-    cfg.mode = typr::EngineMode::Strict;
-    cfg.timerStart = typr::TimerStart::OnFirstKey;
+    cfg.testMode = typr::TestMode::time(std::chrono::seconds{3});
     cfg.contentProvider = provider;
     cfg.autoSaveRepo = repo;
     cfg.autoSaveEnabled = true;
     cfg.clock = clock;
 
-    auto engineRes = typr::Engine::create(std::move(cfg));
-    CHECK(engineRes.has_value());
-    auto& engine = *engineRes;
-
-    int keyEvents = 0;
-    bool finishedFired = false;
-    auto handle = engine.onEvent([&](const typr::Event& ev) {
-        if (std::holds_alternative<typr::KeystrokeEvent>(ev)) ++keyEvents;
-        if (std::holds_alternative<typr::FinishedEvent>(ev)) finishedFired = true;
-    });
-
-    CHECK(engine.start().has_value());
-    CHECK(engine.isRunning());
-
-    // Timer must NOT advance before first keystroke when TimerStart::OnFirstKey
-    clock->advance(std::chrono::seconds{10});
-    CHECK(engine.stats().duration.count() == 0);
-
-    engine.keyPress('c');
-    clock->advance(std::chrono::seconds{30});
-    engine.keyPress('x'); // wrong key in Strict mode: cursor stays at 'a'
-    CHECK(engine.snapshotView().cursorIndex == 1);
-    CHECK(engine.snapshotView().isIncorrectAt(1));
-
-    engine.keyPress('a');
-    engine.keyPress('f');
-    engine.keyPressUtf8("\xC3\xA9"); // 'é'
-
-    CHECK(engine.isCompleted());
-    CHECK(finishedFired);
-    CHECK(keyEvents == 5);
-    CHECK(engine.stats().duration.count() == 30000);
-    CHECK(engine.stats().correctKeystrokes == 4);
-    CHECK(engine.stats().totalKeystrokes == 5);
-    CHECK(std::fabs(engine.stats().accuracy - 80.0) < 0.01);
-
-    // Auto-saved to MemoryRepository
-    auto count = repo->getCount();
-    CHECK(count.has_value() && *count == 1);
-}
-
-void testEngineFlowBackspaceAndTimeout() {
-    auto clock = std::make_shared<FakeClock>();
-    auto provider = *typr::makeStringProvider("abcdef");
-
-    typr::EngineConfig cfg{};
-    cfg.mode = typr::EngineMode::Flow;
-    cfg.timeout = std::chrono::seconds{5};
-    cfg.timerStart = typr::TimerStart::OnStart;
-    cfg.contentProvider = provider;
-    cfg.clock = clock;
-
     auto engine = *typr::Engine::create(std::move(cfg));
-    bool timedOut = false;
-    auto h = engine.onEvent([&](const typr::Event& ev) {
-        if (std::holds_alternative<typr::TimeoutEvent>(ev)) timedOut = true;
+
+    bool gotFinished = false;
+    typr::FinishReason reason = typr::FinishReason::None;
+    auto handle = engine.onEvent([&](const typr::Event& ev) {
+        if (const auto* f = std::get_if<typr::FinishedEvent>(&ev)) {
+            gotFinished = true;
+            reason = f->reason;
+        }
     });
 
     CHECK(engine.start().has_value());
-    engine.keyPress('a');
-    engine.keyPress('z'); // wrong, advances cursor to 2
-    CHECK(engine.snapshotView().cursorIndex == 2);
-    CHECK(engine.snapshotView().isIncorrectAt(1));
+    engine.keyPress('o');
+    clock->advance(std::chrono::milliseconds{1000});
+    engine.tick();
+    engine.keyPress('n');
+    engine.keyPress('e');
+    engine.keyPress(' ');
 
-    engine.backspacePress(); // erases error at index 1
-    CHECK(engine.snapshotView().cursorIndex == 1);
-    CHECK(!engine.snapshotView().isIncorrectAt(1));
-    CHECK(engine.stats().incorrectKeystrokes == 0);
-
-    // Pause freezes timer
+    // Pause for 5 seconds — must not count toward timeout
     CHECK(engine.pause().has_value());
-    clock->advance(std::chrono::seconds{10});
-    CHECK(engine.resume().has_value());
+    CHECK(engine.state() == typr::EngineState::Paused);
+    clock->advance(std::chrono::milliseconds{5000});
     engine.tick();
-    CHECK(engine.isRunning());
-    CHECK(engine.stats().duration.count() == 0);
+    CHECK(engine.state() == typr::EngineState::Paused);
 
-    // Advance past 5s timeout -> deterministic instant timeout!
-    clock->advance(std::chrono::seconds{5});
+    CHECK(engine.resume().has_value());
+    clock->advance(std::chrono::milliseconds{1000});
     engine.tick();
-    CHECK(engine.isTimedOut());
-    CHECK(timedOut);
+    CHECK(engine.state() == typr::EngineState::Running);
+    CHECK(engine.remainingTime() == std::chrono::milliseconds{1000});
+
+    clock->advance(std::chrono::milliseconds{1000});
+    engine.tick();
+    CHECK(engine.state() == typr::EngineState::Finished);
+    CHECK(engine.finishReason() == typr::FinishReason::TimedOut);
+    CHECK(gotFinished && reason == typr::FinishReason::TimedOut);
+
+    const auto stats = engine.stats();
+    CHECK(stats.timeline.size() >= 3);
+    CHECK(stats.consistency >= 0.0 && stats.consistency <= 100.0);
+
+    // Auto-save persisted 1 session
+    CHECK(*repo->getCount() == 1);
+    auto all = *repo->getAll();
+    CHECK(all[0].mode == "time:3");
 }
 
-void testContinuousSegmentsAndWeakCallbackSafety() {
-    auto clock = std::make_shared<FakeClock>();
-    auto provider = std::make_shared<MultiChunkProvider>(std::vector<std::string>{"hi", "yo"});
-
-    typr::CallbackHandle outlivedHandle;
-    size_t segmentsCompleted = 0;
-
+void testQuoteAndZenModesAndWeakHandle() {
+    // Quote mode with metadata
     {
+        auto provider = *typr::makeStringProvider(
+            "Stay hungry.",
+            typr::QuoteMeta{"Stanford Speech", "Steve Jobs"});
         typr::EngineConfig cfg{};
-        cfg.mode = typr::EngineMode::Strict;
-        cfg.continuousSegments = true;
+        cfg.testMode = typr::TestMode::quote();
         cfg.contentProvider = provider;
-        cfg.clock = clock;
 
         auto engine = *typr::Engine::create(std::move(cfg));
-        outlivedHandle = engine.onEvent([&](const typr::Event& ev) {
-            if (std::holds_alternative<typr::SegmentCompletedEvent>(ev)) {
-                ++segmentsCompleted;
-            }
-        });
+        CHECK(engine.start().has_value());
+        auto snap = engine.snapshot();
+        CHECK(snap.quote.has_value());
+        CHECK(snap.quote->author == "Steve Jobs");
+        CHECK(snap.quote->source == "Stanford Speech");
+    }
+
+    // Zen mode (no provider needed) + CallbackHandle outliving Engine
+    typr::CallbackHandle danglingHandle;
+    {
+        typr::EngineConfig cfg{};
+        cfg.testMode = typr::TestMode::zen();
+        auto engine = *typr::Engine::create(std::move(cfg));
+        danglingHandle = engine.onEvent([](const typr::Event&) {});
+        CHECK(static_cast<bool>(danglingHandle));
 
         CHECK(engine.start().has_value());
-        engine.keyPress('h');
-        engine.keyPress('i');
-        // Should seamlessly advance to second chunk "yo"
-        CHECK(engine.isRunning());
-        CHECK(engine.snapshotView().text == "yo");
-        CHECK(segmentsCompleted == 1);
-
-        engine.keyPress('y');
-        engine.keyPress('o');
-        CHECK(engine.isCompleted());
-        CHECK(segmentsCompleted == 2);
+        typeString(engine, "free typing ");
+        CHECK(engine.snapshotView().words.size() == 3);
+        CHECK(engine.stop().has_value());
+        CHECK(engine.state() == typr::EngineState::Finished);
+        CHECK(engine.finishReason() == typr::FinishReason::Stopped);
     }
-
-    // Engine is destroyed; destroying outlivedHandle must be completely safe!
-    CHECK(!static_cast<bool>(outlivedHandle));
-    outlivedHandle.disconnect();
-}
-
-void testMemoryRepositoryConcurrency() {
-    auto repo = typr::makeMemoryRepository();
-    std::vector<std::thread> threads;
-    for (int t = 0; t < 4; ++t) {
-        threads.emplace_back([&repo, t]() {
-            for (int i = 0; i < 25; ++i) {
-                typr::SessionData d{};
-                d.timestamp = "2026-01-01T00:00:00";
-                d.mode = (t % 2 == 0) ? "strict" : "flow";
-                d.wpm = 50.0 + static_cast<double>(t * 10 + i);
-                d.wpmRaw = d.wpm + 5.0;
-                d.accuracy = 95.0;
-                auto saved = repo->saveSession(d);
-                CHECK(saved.has_value() && *saved > 0);
-            }
-        });
-    }
-    for (auto& th : threads) th.join();
-
-    auto count = repo->getCount();
-    CHECK(count.has_value() && *count == 100);
-    auto best = repo->getBestWpm();
-    CHECK(best.has_value() && best->has_value() && (*best)->wpm == 104.0);
-    auto strictRows = repo->getSessionsByMode("strict");
-    CHECK(strictRows.has_value() && strictRows->size() == 50);
-}
-
-void testLoggerAndFileProvider() {
-    const std::string logPath = "typr_test_log.txt";
-    std::remove(logPath.c_str());
-
-    auto logger = typr::Logger::create(typr::LogLevel::Warning, false);
-    CHECK(logger->addFile(logPath).has_value());
-    logger->log(typr::LogLevel::Info, "suppressed");
-    logger->log(typr::LogLevel::Error, "visible error");
-    logger.reset();
-
-    std::ifstream in(logPath);
-    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    in.close();
-    std::remove(logPath.c_str());
-    CHECK(content.find("suppressed") == std::string::npos);
-    CHECK(content.find("visible error") != std::string::npos);
-
-#ifndef TYPR_ENABLE_SQLITE
-    auto sqlRes = typr::openSqliteRepository(":memory:");
-    CHECK(!sqlRes.has_value() && sqlRes.error().code == typr::ErrorCode::Unsupported);
-    auto sqlCp = typr::makeSqliteContentProvider("missing.db");
-    CHECK(!sqlCp.has_value() && sqlCp.error().code == typr::ErrorCode::Unsupported);
-#endif
+    CHECK(!static_cast<bool>(danglingHandle));
+    danglingHandle.disconnect(); // Safe no-op
 }
 
 } // namespace
 
 int main() {
-    testUtf8();
-    testFormatChunk();
-    testEngineStrictAndUtf8();
-    testEngineFlowBackspaceAndTimeout();
-    testContinuousSegmentsAndWeakCallbackSafety();
-    testMemoryRepositoryConcurrency();
-    testLoggerAndFileProvider();
+    testTextPipelineAndGenerator();
+    testWordsModeExtraMissedAndBackspace();
+    testStopOnErrorAndConfidencePolicies();
+    testTimeModeTimelinePauseAndAutoSave();
+    testQuoteAndZenModesAndWeakHandle();
 
     if (g_failed == 0) {
         std::printf("typr_test_cpp_core: ALL PASSED\n");

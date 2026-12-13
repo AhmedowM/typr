@@ -5,98 +5,133 @@
 
 static int g_failed = 0;
 
-#define CHECK(cond)                                                          \
-    do {                                                                     \
-        if (!(cond)) {                                                       \
-            fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #cond); \
-            ++g_failed;                                                      \
-        }                                                                    \
+#define CHECK(cond)                                                               \
+    do {                                                                          \
+        if (!(cond)) {                                                            \
+            fprintf(stderr, "FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #cond);     \
+            ++g_failed;                                                           \
+        }                                                                         \
     } while (0)
 
-typedef struct EventCounter {
+typedef struct EventCounts {
+    int ready;
     int started;
-    int keystrokes;
     int finished;
-    int stopped;
-} EventCounter;
+    int keystrokes;
+    int words_completed;
+    TyprFinishReason last_reason;
+} EventCounts;
 
-static void on_c_event(const TyprEvent* ev, void* user_data) {
-    EventCounter* c = (EventCounter*)user_data;
-    if (ev->type == TYPR_EVENT_STARTED) ++c->started;
-    else if (ev->type == TYPR_EVENT_KEYSTROKE) ++c->keystrokes;
-    else if (ev->type == TYPR_EVENT_FINISHED) ++c->finished;
-    else if (ev->type == TYPR_EVENT_STOPPED) ++c->stopped;
+static void on_event(const TyprEvent* ev, void* user_data) {
+    EventCounts* c = (EventCounts*)user_data;
+    switch (ev->type) {
+        case TYPR_EVENT_READY:          c->ready++; break;
+        case TYPR_EVENT_STARTED:        c->started++; break;
+        case TYPR_EVENT_FINISHED:
+            c->finished++;
+            c->last_reason = ev->finish_reason;
+            break;
+        case TYPR_EVENT_KEYSTROKE:      c->keystrokes++; break;
+        case TYPR_EVENT_WORD_COMPLETED: c->words_completed++; break;
+        default: break;
+    }
 }
 
-int main(void) {
+static void test_quote_and_word_snapshot(void) {
     CHECK(typr_version() != NULL && strlen(typr_version()) > 0);
-    CHECK(strcmp(typr_error_to_string(TYPR_OK), "no error") == 0);
 
-    TyprLogger* logger = typr_logger_create(TYPR_LOG_WARNING, false);
-    CHECK(logger != NULL);
-    CHECK(typr_logger_get_level(logger) == TYPR_LOG_WARNING);
-
-    TyprContentProvider* provider = typr_content_from_string("hi!");
+    TyprContentProvider* provider = typr_content_from_quote("hi ok", "Book", "Author");
     CHECK(provider != NULL);
 
     TyprRepository* repo = typr_repo_create_memory();
     CHECK(repo != NULL);
 
-    TyprEngineConfig cfg;
-    memset(&cfg, 0, sizeof(cfg));
-    cfg.mode = TYPR_MODE_STRICT;
-    cfg.timer_start = TYPR_TIMER_ON_FIRST_KEY;
+    TyprEngineConfig cfg = {0};
+    cfg.test_mode.kind = TYPR_TEST_QUOTE;
+    cfg.stop_on_error = TYPR_STOP_ON_ERROR_OFF;
+    cfg.confidence_mode = TYPR_CONFIDENCE_OFF;
     cfg.content_provider = provider;
     cfg.auto_save_repo = repo;
     cfg.auto_save_enabled = true;
-    cfg.logger = logger;
 
     TyprEngine* engine = typr_engine_create(&cfg);
     CHECK(engine != NULL);
 
-    /* Destroy provider/logger BEFORE engine to prove shared_ptr lifetime safety across C ABI! */
-    typr_content_destroy(provider);
-    typr_logger_destroy(logger);
-
-    EventCounter counter = {0, 0, 0, 0};
-    uint64_t sub = typr_engine_on_event(engine, on_c_event, &counter);
+    EventCounts counts = {0};
+    uint64_t sub = typr_engine_on_event(engine, on_event, &counts);
     CHECK(sub != 0);
 
     CHECK(typr_engine_start(engine) == TYPR_OK);
-    CHECK(typr_engine_get_state(engine) == TYPR_STATE_RUNNING);
+    CHECK(typr_engine_get_state(engine) == TYPR_STATE_READY);
+    CHECK(counts.ready == 1);
 
+    // Type "hix" (1 extra), then Space
     typr_engine_key_press(engine, 'h');
     typr_engine_key_press(engine, 'i');
+    typr_engine_key_press(engine, 'x');
+    CHECK(typr_engine_get_state(engine) == TYPR_STATE_RUNNING);
+    CHECK(counts.started == 1);
 
-    TyprSnapshot* snap = typr_engine_get_snapshot(engine);
-    CHECK(snap != NULL);
-    CHECK(strcmp(typr_snapshot_text(snap), "hi!") == 0);
-    CHECK(typr_snapshot_length(snap) == 3);
-    CHECK(typr_snapshot_cursor_index(snap) == 2);
-    CHECK(typr_snapshot_expected_char(snap) == '!');
-    typr_snapshot_destroy(snap);
+    TyprSnapshot* mid = typr_engine_get_snapshot(engine);
+    CHECK(mid != NULL);
+    CHECK(typr_snapshot_word_count(mid) == 2);
+    CHECK(strcmp(typr_snapshot_word_target(mid, 0), "hi") == 0);
+    CHECK(strcmp(typr_snapshot_word_typed(mid, 0), "hix") == 0);
+    CHECK(typr_snapshot_word_char_state(mid, 0, 0) == TYPR_CHAR_CORRECT);
+    CHECK(typr_snapshot_word_char_state(mid, 0, 2) == TYPR_CHAR_EXTRA);
+    CHECK(strcmp(typr_snapshot_quote_source(mid), "Book") == 0);
+    CHECK(strcmp(typr_snapshot_quote_author(mid), "Author") == 0);
+    typr_snapshot_destroy(mid);
 
-    typr_engine_key_press_utf8(engine, "!");
-    CHECK(typr_engine_get_state(engine) == TYPR_STATE_IDLE);
-    CHECK(typr_engine_get_stop_cause(engine) == TYPR_STOP_FINISHED);
-    CHECK(counter.started == 1);
-    CHECK(counter.keystrokes == 3);
-    CHECK(counter.finished == 1);
-    CHECK(counter.stopped == 1);
+    typr_engine_key_press(engine, ' ');
+    typr_engine_key_press(engine, 'o');
+    typr_engine_key_press(engine, 'k');
 
-    /* Verify auto-saved session + cross-DLL safe typr_sessions_free() */
+    CHECK(typr_engine_get_state(engine) == TYPR_STATE_FINISHED);
+    CHECK(typr_engine_get_finish_reason(engine) == TYPR_FINISH_COMPLETED);
+    CHECK(counts.finished == 1);
+    CHECK(counts.last_reason == TYPR_FINISH_COMPLETED);
+    CHECK(counts.words_completed == 2);
+
+    // Verify auto-saved session in memory repository
+    CHECK(typr_repo_get_count(repo) == 1);
     size_t count = 0;
-    TyprSessionData* rows = typr_repo_get_all(repo, &count);
-    CHECK(count == 1 && rows != NULL);
-    if (rows) {
-        CHECK(strcmp(rows[0].mode, "strict") == 0);
-        CHECK(rows[0].correct_chars == 3);
-    }
-    typr_sessions_free(rows);
+    TyprSessionData* all = typr_repo_get_all(repo, &count);
+    CHECK(all != NULL && count == 1);
+    CHECK(strcmp(all[0].mode, "quote") == 0);
+    CHECK(all[0].extra_chars == 1);
+    typr_sessions_free(all);
 
     typr_engine_off_event(engine, sub);
     typr_engine_destroy(engine);
     typr_repo_destroy(repo);
+    typr_content_destroy(provider);
+}
+
+static void test_zen_and_backspace_word(void) {
+    TyprEngineConfig cfg = {0};
+    cfg.test_mode.kind = TYPR_TEST_ZEN;
+
+    TyprEngine* engine = typr_engine_create(&cfg);
+    CHECK(engine != NULL);
+    CHECK(typr_engine_start(engine) == TYPR_OK);
+
+    typr_engine_key_press(engine, 'a');
+    typr_engine_key_press(engine, 'b');
+    typr_engine_backspace_word(engine);
+
+    TyprSnapshot* snap = typr_engine_get_snapshot(engine);
+    CHECK(typr_snapshot_active_char_index(snap) == 0);
+    typr_snapshot_destroy(snap);
+
+    CHECK(typr_engine_stop(engine) == TYPR_OK);
+    CHECK(typr_engine_get_finish_reason(engine) == TYPR_FINISH_STOPPED);
+    typr_engine_destroy(engine);
+}
+
+int main(void) {
+    test_quote_and_word_snapshot();
+    test_zen_and_backspace_word();
 
     if (g_failed == 0) {
         printf("typr_test_c_api: ALL PASSED\n");

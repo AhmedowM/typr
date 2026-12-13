@@ -20,31 +20,66 @@ int g_failed = 0;
         }                                                                        \
     } while (0)
 
-void testSqliteRepositoryCrudAndConcurrency() {
+void testSqliteRepositoryCrudAndMigration() {
     const std::string dbPath = "typr_test_sessions.db";
     std::remove(dbPath.c_str());
+
+    // Pre-create a legacy v1 schema DB to verify idempotent migration
+    {
+        sqlite3* db = nullptr;
+        CHECK(sqlite3_open(dbPath.c_str(), &db) == SQLITE_OK);
+        const char* legacySql =
+            "CREATE TABLE sessions ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  timestamp TEXT NOT NULL,"
+            "  mode TEXT NOT NULL,"
+            "  total_chars INTEGER NOT NULL,"
+            "  correct_chars INTEGER NOT NULL,"
+            "  duration_ms INTEGER NOT NULL,"
+            "  wpm REAL NOT NULL,"
+            "  wpm_raw REAL NOT NULL,"
+            "  accuracy REAL NOT NULL"
+            ");"
+            "INSERT INTO sessions (timestamp, mode, total_chars, correct_chars, duration_ms, wpm, wpm_raw, accuracy) "
+            "VALUES ('2025-12-01T10:00:00', 'strict', 100, 95, 15000, 76.0, 80.0, 95.0);";
+        CHECK(sqlite3_exec(db, legacySql, nullptr, nullptr, nullptr) == SQLITE_OK);
+        sqlite3_close(db);
+    }
 
     auto repoRes = typr::openSqliteRepository(dbPath);
     CHECK(repoRes.has_value());
     auto& repo = *repoRes;
 
+    // Legacy row should still load with default migrated fields
+    auto legacyLoaded = repo->getSession(1);
+    CHECK(legacyLoaded.has_value() && legacyLoaded->has_value());
+    CHECK((*legacyLoaded)->mode == "strict");
+    CHECK(std::fabs((*legacyLoaded)->consistency - 100.0) < 0.01);
+
     typr::SessionData s1{};
     s1.timestamp = "2026-01-01T12:00:00";
-    s1.mode = "strict";
-    s1.totalChars = 100;
+    s1.mode = "time:30";
     s1.correctChars = 95;
-    s1.durationMs = 15000;
+    s1.incorrectChars = 3;
+    s1.extraChars = 1;
+    s1.missedChars = 2;
+    s1.durationMs = 30000;
     s1.wpm = 76.0;
     s1.wpmRaw = 80.0;
     s1.accuracy = 95.0;
+    s1.consistency = 88.5;
 
     auto id1 = repo->saveSession(s1);
-    CHECK(id1.has_value() && *id1 > 0);
+    CHECK(id1.has_value() && *id1 > 1);
 
     auto loaded = repo->getSession(*id1);
     CHECK(loaded.has_value() && loaded->has_value());
-    CHECK((*loaded)->mode == "strict");
-    CHECK(std::fabs((*loaded)->wpm - 76.0) < 0.01);
+    CHECK((*loaded)->mode == "time:30");
+    CHECK((*loaded)->correctChars == 95);
+    CHECK((*loaded)->incorrectChars == 3);
+    CHECK((*loaded)->extraChars == 1);
+    CHECK((*loaded)->missedChars == 2);
+    CHECK(std::fabs((*loaded)->consistency - 88.5) < 0.01);
 
     std::vector<std::thread> threads;
     for (int t = 0; t < 4; ++t) {
@@ -52,10 +87,12 @@ void testSqliteRepositoryCrudAndConcurrency() {
             for (int i = 0; i < 10; ++i) {
                 typr::SessionData d{};
                 d.timestamp = "2026-01-01T12:01:00";
-                d.mode = "flow";
+                d.mode = "words:25";
+                d.correctChars = 100;
                 d.wpm = 60.0 + static_cast<double>(t * 5 + i);
                 d.wpmRaw = d.wpm + 2.0;
                 d.accuracy = 98.0;
+                d.consistency = 92.0;
                 auto id = repo->saveSession(d);
                 CHECK(id.has_value() && *id > 0);
             }
@@ -64,10 +101,7 @@ void testSqliteRepositoryCrudAndConcurrency() {
     for (auto& th : threads) th.join();
 
     auto count = repo->getCount();
-    CHECK(count.has_value() && *count == 41);
-
-    auto recent = repo->getRecent(5);
-    CHECK(recent.has_value() && recent->size() == 5);
+    CHECK(count.has_value() && *count == 42);
 
     auto deleted = repo->deleteSession(*id1);
     CHECK(deleted.has_value() && *deleted == true);
@@ -99,10 +133,10 @@ void testSqliteContentProviders() {
             "  source_author TEXT DEFAULT 'Unknown',"
             "  difficulty_category TEXT DEFAULT 'Normal'"
             ");"
-            "INSERT INTO typing_sentences (text_content, char_count, word_count, source_title, difficulty_category) "
-            "VALUES ('Hello easy world.', 17, 3, 'Test', 'Easy');"
-            "INSERT INTO typing_sentences (text_content, char_count, word_count, source_title, difficulty_category) "
-            "VALUES ('Hard expert phrase.', 19, 3, 'Test', 'Expert');";
+            "INSERT INTO typing_sentences (text_content, char_count, word_count, source_title, source_author, difficulty_category) "
+            "VALUES ('Hello easy world.', 17, 3, 'Test Book', 'Jane Doe', 'Easy');"
+            "INSERT INTO typing_sentences (text_content, char_count, word_count, source_title, source_author, difficulty_category) "
+            "VALUES ('Hard expert phrase.', 19, 3, 'Hard Book', 'John Doe', 'Expert');";
         CHECK(sqlite3_exec(db, sql, nullptr, nullptr, nullptr) == SQLITE_OK);
         sqlite3_close(db);
     }
@@ -128,10 +162,14 @@ void testSqliteContentProviders() {
     typr::ContentQuery sq{};
     sq.mode = typr::ContentMode::Sentences;
     sq.difficulty = "Easy";
-    sq.limit = 5;
+    sq.limit = 1;
     auto sp = *typr::makeSqliteContentProvider(sentDb, sq);
     auto chunk = sp->nextChunk();
-    CHECK(chunk.has_value() && *chunk == "Hello easy world.");
+    CHECK(chunk.has_value());
+    CHECK(chunk->text == "Hello easy world.");
+    CHECK(chunk->quote.has_value());
+    CHECK(chunk->quote->source == "Test Book");
+    CHECK(chunk->quote->author == "Jane Doe");
 
     typr::ContentQuery wq{};
     wq.mode = typr::ContentMode::CommonWords;
@@ -140,7 +178,7 @@ void testSqliteContentProviders() {
     wq.limit = 10;
     auto wp = *typr::makeSqliteContentProvider(wordDb, wq);
     auto words = wp->nextChunk();
-    CHECK(words.has_value() && *words == "cat typing");
+    CHECK(words.has_value() && words->text == "cat typing");
 
     std::remove(sentDb.c_str());
     std::remove(wordDb.c_str());
@@ -149,7 +187,7 @@ void testSqliteContentProviders() {
 } // namespace
 
 int main() {
-    testSqliteRepositoryCrudAndConcurrency();
+    testSqliteRepositoryCrudAndMigration();
     testSqliteContentProviders();
 
     if (g_failed == 0) {
