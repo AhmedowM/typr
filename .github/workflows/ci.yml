@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, feat/cpp23-core]
   pull_request:
     branches: [master]
 
@@ -18,9 +18,46 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          -DTYPR_BUILD_TESTS=ON
+          -DTYPR_BUILD_EXAMPLES=ON
+          -DTYPR_DOWNLOAD_CONTENT_DB=OFF
 
       - name: Build
         run: cmake --build build --config ${{ matrix.config }}
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -C ${{ matrix.config }}
+
+      - name: Verify Install
+        run: cmake --install build --config ${{ matrix.config }} --prefix build/_install_check
+
+  lite-no-exceptions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure (-fno-exceptions -fno-rtti, no SQLite, static)
+        run: >
+          cmake -B build-lite
+          -DCMAKE_BUILD_TYPE=Release
+          -DBUILD_SHARED_LIBS=OFF
+          -DTYPR_BUILD_TUI=OFF
+          -DTYPR_ENABLE_SQLITE=OFF
+          -DTYPR_NO_EXCEPTIONS=ON
+          -DTYPR_BUILD_TESTS=ON
+          -DTYPR_BUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build-lite
+
+      - name: Test
+        run: ctest --test-dir build-lite --output-on-failure

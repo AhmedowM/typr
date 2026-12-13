@@ -1,91 +1,82 @@
 # typr
 
-Typing trainer in your terminal. C++23, FTXUI, real-time feedback.
+Word-based typing engine library (`libtypr`, C++23 core + prefixed C11/C17 ABI) and minimalist Monkeytype-inspired terminal typing trainer (`typr`).
 
-## Screenshots
+## Highlights
 
-| | | |
-|:---:|:---:|:---:|
-| ![main](assets/main_screen.png) | ![typing](assets/typing.png) | ![results](assets/session_results.png) |
-| Main menu | Typing session | Session results |
-
-| | |
-|:---:|:---:|
-| ![history](assets/history.png) | ![about](assets/about.png) |
-| Session history | Version info |
-
-## Why
-
-Most typing trainers run in a browser. typr lives in your terminal. No tabs,
-no distractions, no mouse(well, you can still use it if you want).
-
-## Features
-
-- Two modes: strict (fix every mistake) or flow (keep rolling)
-- Per-character color feedback as you type
-- WPM, accuracy, and timing after every session
-- Session history you can scroll, delete, or review
-- Best WPM tracked per mode
-- SQLite persistence — your data survives a reboot
+- **Single unified library (`typr::typr` → `typr.dll` / `libtypr.so`)**:
+  - **C++23 Core API** (`#include <typr.hpp>`): pure `std::expected<T, Error>`, zero exceptions/RTTI (`-fno-exceptions -fno-rtti` verified), PIMPL ABI isolation, algebraic lifecycle (`Idle` → `Ready` → `Running` → `Paused` → `Finished` / `Error`).
+  - **Prefixed C11/C17 ABI** (`#include <typr.h>`): stable `typr_*` / `Typr*` symbols compiled into the same binary.
+  - **Word-Based Engine**: Monkeytype-grade `Word { target, typed }` evaluation (`Correct` / `Incorrect` / `Extra` / `Missed`), Space word-advance, `backspaceWord()`, orthogonal `TestMode` (`Time` / `Words` / `Quote` / `Zen`), `StopOnError` (`Off` / `Letter` / `Word`), `ConfidenceMode` (`Off` / `On` / `Max`), and seedable `TextNormalizer` + `WordGenerator` (`punctuation`, `numbers`).
+  - **Rich Telemetry**: 4-way `CharStats`, per-second `TimelineSample` (net WPM, raw WPM, errors), WPM `consistency` %, and Keybr-style per-key `KeyStat` latency & accuracy.
+  - **Pluggable Ports**: `IContentProvider` (string, file, optional stripped SQLite3), `IRepository` (in-memory, optional SQLite3 with automatic schema migration), `IClock`, and lightweight `LogSink` callback.
+- **Minimalist Responsive TUI (`typr_tui` → `typr.exe` / `typr`)**:
+  - **Monkeytype-instant launch**: opens directly onto the ready 3-line smooth-scrolling typing canvas (`< 3 ms` frame time, ~340+ FPS even in Debug).
+  - **Adaptive terminal layout**: automatically adjusts across Compact (`< 80×24`), Standard (`80×24`–`109×29`), and Wide (`>= 110×30`) terminals.
+  - **5 built-in themes**: `Serika Dark`, `Catppuccin Mocha`, `Nord`, `Gruvbox`, and `Terminal Native` (`F5` to cycle).
+  - **Braille WPM Graphs**: high-resolution FTXUI Braille `Canvas` plotting Net WPM, Raw WPM, and error markers on both the **Results** dashboard (with `BigText` hero WPM/ACC & weakest keys) and **Stats** progression screen.
 
 ## Requirements
 
 - CMake >= 3.25
-- C++23 compiler: GCC 14+, Clang 18+, MSVC 2022 17.12+
-- Internet on first build (CMake fetches FTXUI and cpptypr)
+- C++23 compiler: Clang 18+, GCC 14+, or MSVC 2022 17.12+
+- Internet on first configure (fetches FTXUI and stripped SQLite amalgamation unless disabled)
 
 ## Build
 
+### Full Desktop Build (Library + TUI + Tests + Examples)
+
 ```sh
-git clone https://github.com/AhmedowM/typr.git
-cd typr
-cmake -B build
+cmake -B build -G Ninja
 cmake --build build
-./build/typr
+ctest --test-dir build --output-on-failure
+./build/bin/typr
 ```
 
-## Controls
+### Lite / Embedded / WASM-Ready Library Build (No Exceptions, No RTTI, No SQLite, No TUI)
 
-| Key        | Action              |
-|------------|---------------------|
-| Tab        | Cycle focus         |
-| Enter      | Select              |
-| Escape     | Back                |
-| ↑ / ↓      | Navigate            |
-| Delete     | Remove history row  |
-| Ctrl+R     | Restart session     |
-| Ctrl+N     | Next text           |
-| Ctrl+G / Q | Quit / back to menu |
-
-## Structure
-
+```sh
+cmake -B build-lite -G Ninja \
+  -DTYPR_BUILD_TUI=OFF \
+  -DTYPR_ENABLE_SQLITE=OFF \
+  -DTYPR_NO_EXCEPTIONS=ON \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build build-lite
+ctest --test-dir build-lite --output-on-failure
 ```
+
+## TUI Controls
+
+| Key | Action |
+|---|---|
+| *Any letter* | Start typing immediately (`Ready` → `Running`) |
+| `Tab` | Instant restart (new words) |
+| `Ctrl+W` | Delete active word (`backspaceWord`) |
+| `Esc` | Restart / stop Zen session / quit |
+| `F1` – `F4` | Switch tabs (`Type` / `History` / `Stats` / `Info`) |
+| `F5` | Cycle theme (`Serika Dark`, `Catppuccin`, `Nord`, `Gruvbox`, `Native`) |
+| `F6` | Cycle content source (`common` / `random` / `sentences`) |
+| `Alt+M` | Cycle test mode (`time` / `words` / `quote` / `zen`) |
+| `Alt+V` | Cycle duration (`15`/`30`/`60`) or word count (`10`/`25`/`50`) |
+| `Alt+E` | Cycle stop-on-error (`off` / `letter` / `word`) |
+| `Alt+P` / `Alt+N` | Toggle punctuation / numbers modifiers |
+
+## Layout
+
+```text
+include/
+  typr.hpp               — C++23 umbrella header
+  typr.h                 — Prefixed extern "C" ABI header
+  typr/                  — Modular public headers (engine, snapshot, stats, event,
+                           text_pipeline, content, repository, log, clock, utf8, error)
 src/
-  main.cpp
-  app/AppController      — screen routing, event loop
-  engine/EngineBridge    — UI adapter over cpptypr
-  engine/ContentSource   — text provider
-  storage/Storage        — SQLite persistence layer
-  ui/Theme               — colors, layout helpers
-  ui/BigText             — ASCII art text renderer
-  ui/Chrome              — shared chrome elements
-  ui/screens/
-    MainScreen           — logo + navigation
-    TypingScreen         — typing area, stats bar
-    ResultsScreen        — session summary
-    HistoryScreen        — past sessions table
-    StatsScreen          — aggregate statistics
-    InfoScreen           — versions and credits
-  ui/components/
-    StatBox              — key-value display
-    SettingsBar          — config controls
+  typr/                  — libtypr C++23 implementation + C ABI + optional SQLite backends
+  tui/                   — Responsive FTXUI terminal application (typr_tui)
+tests/                   — C++23 core, C ABI, and SQLite unit tests
+examples/                — Standalone C usage example
+tools/content-db/        — Python pipeline for generating sentences.db and words.db
 ```
 
-## Dependencies
+## License
 
-| Library | Version | What it does |
-|---------|---------|--------------|
-| FTXUI   | 7.0.1   | Terminal UI framework |
-| cpptypr | 0.4.2   | C++ wrapper for ctypr |
-| ctypr   | 1.3.0   | C typing engine |
-| SQLite  | 3.53.3  | Session database |
+See [LICENSE](LICENSE).
