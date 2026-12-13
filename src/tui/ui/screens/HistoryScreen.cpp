@@ -17,6 +17,7 @@ namespace ui {
 
 ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callbacks) {
     using namespace ftxui;
+    using ftxui::Event;
 
     struct HistoryState {
         std::vector<SessionData> sessions;
@@ -91,7 +92,7 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
                 pad(s.mode, 8) + "  " +
                 pad(std::to_string(static_cast<int>(s.wpm)), 6) + "  " +
                 pad(std::to_string(static_cast<int>(s.accuracy)) + "%", 5) + "  " +
-                formatDuration(s.durationMs);
+                formatDuration(std::chrono::milliseconds{s.durationMs});
 
             auto elem = text(line) | (selRow ? bgcolor(BG_CARD) : bgcolor(Color::Default));
             rows.push_back(elem);

@@ -14,6 +14,7 @@ namespace ui {
 
 ftxui::Component StatsScreen(Storage& storage, StatsScreenCallbacks callbacks) {
     using namespace ftxui;
+    using ftxui::Event;
 
     auto renderer = Renderer(std::function<Element(bool)>([&storage](bool) {
         auto totalRes = storage.repo().getCount();

@@ -97,7 +97,7 @@ public:
  */
 [[nodiscard]] TYPR_API Result<std::shared_ptr<IContentProvider>> makeFileProvider(
     std::string filepath,
-    ContentQuery query = ContentQuery{.mode = ContentMode::Sentences});
+    ContentQuery query = ContentQuery{ContentMode::Sentences, 300, std::nullopt, 0, 0});
 
 /**
  * @brief Create a SQLite-backed content provider (requires @c TYPR_ENABLE_SQLITE=ON).

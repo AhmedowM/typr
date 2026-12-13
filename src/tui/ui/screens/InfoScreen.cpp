@@ -12,6 +12,7 @@ namespace typr::ui {
 
 ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
     using namespace ftxui;
+    using ftxui::Event;
 
     auto renderer = Renderer(std::function<Element(bool)>([onMain = callbacks.onMain](bool) {
         auto typrVer = TYPR_VERSION;

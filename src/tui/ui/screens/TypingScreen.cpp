@@ -14,6 +14,7 @@ namespace typr::ui {
 
 ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreenState> state) {
     using namespace ftxui;
+    using ftxui::Event;
 
     EngineBridge* enginePtr = &engine;
 
@@ -68,7 +69,7 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
         auto settingsElem = SettingsBarElement(cfg);
 
         const auto& stats = snap.stats;
-        auto elapsedStr = formatDuration(stats.duration.count());
+        auto elapsedStr = formatDuration(stats.duration);
         std::string accuracyStr = std::to_string(static_cast<int>(stats.accuracy)) + "%";
         std::string speedStr = std::to_string(static_cast<int>(stats.wpm));
         std::string rawStr = std::to_string(static_cast<int>(stats.wpmRaw));

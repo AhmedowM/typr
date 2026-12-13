@@ -16,6 +16,7 @@ namespace typr::ui {
 
 ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsScreenCallbacks callbacks) {
     using namespace ftxui;
+    using ftxui::Event;
 
     EngineBridge* enginePtr = &engine;
     Storage* storagePtr = &storage;
@@ -46,7 +47,7 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
             leftCol.push_back(text("  NEW PERSONAL BEST!  ") | color(PB_ORANGE) | bold | center);
         }
 
-        auto timeStr = formatDuration(stats.duration.count());
+        auto timeStr = formatDuration(stats.duration);
 
         auto statsGrid = gridbox({
             { StatBoxElement("WPM", std::to_string(static_cast<int>(stats.wpm))), 
@@ -66,7 +67,7 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
             std::string line = s.mode + "  " +
                 std::to_string(static_cast<int>(s.wpm)) + " WPM  " +
                 std::to_string(static_cast<int>(s.accuracy)) + "%  " +
-                formatDuration(s.durationMs);
+                formatDuration(std::chrono::milliseconds{s.durationMs});
             historyItems.push_back(text(line));
         }
         if (historyItems.empty()) {
