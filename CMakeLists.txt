@@ -35,19 +35,31 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 project(typr VERSION ${TYPR_INIT_VERSION} LANGUAGES C CXX)
 
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
 message(STATUS "typr version: ${PROJECT_VERSION} (${TYPR_GIT_DESCRIBE})")
 
 # ---- Build Options ----
-option(BUILD_SHARED_LIBS "Build libtypr as a shared library" ON)
-option(TYPR_ENABLE_SQLITE "Build stripped SQLite3 content and repository backends" ON)
+if(EMSCRIPTEN)
+    option(BUILD_SHARED_LIBS "Build libtypr as a shared library" OFF)
+    option(TYPR_ENABLE_SQLITE "Build stripped SQLite3 content and repository backends" OFF)
+    option(TYPR_BUILD_TUI "Build typr TUI executable" OFF)
+    option(TYPR_BUILD_WASM "Build Emscripten WebAssembly bindings (typr.mjs + typr.wasm)" ON)
+    option(TYPR_BUILD_TESTS "Build C++23 and C ABI unit tests" OFF)
+else()
+    option(BUILD_SHARED_LIBS "Build libtypr as a shared library" ON)
+    option(TYPR_ENABLE_SQLITE "Build stripped SQLite3 content and repository backends" ON)
+    option(TYPR_BUILD_TUI "Build typr TUI executable" ON)
+    option(TYPR_BUILD_WASM "Build Emscripten WebAssembly bindings (typr.mjs + typr.wasm)" OFF)
+    option(TYPR_BUILD_TESTS "Build C++23 and C ABI unit tests" ${PROJECT_IS_TOP_LEVEL})
+endif()
 option(TYPR_NO_EXCEPTIONS "Build libtypr with -fno-exceptions -fno-rtti" OFF)
-option(TYPR_BUILD_TUI "Build typr TUI executable" ON)
-option(TYPR_BUILD_TESTS "Build C++23 and C ABI unit tests" ${PROJECT_IS_TOP_LEVEL})
 option(TYPR_BUILD_EXAMPLES "Build example programs" OFF)
-option(TYPR_BUILD_DOCS "Build Doxygen HTML documentation" OFF)
 option(TYPR_DOWNLOAD_CONTENT_DB "Download content databases for TUI" ON)
 
 if(TYPR_BUILD_TUI AND NOT TYPR_ENABLE_SQLITE)
@@ -75,6 +87,10 @@ add_subdirectory(src/typr)
 
 if(TYPR_BUILD_TUI)
     add_subdirectory(src/tui)
+endif()
+
+if(TYPR_BUILD_WASM)
+    add_subdirectory(src/wasm)
 endif()
 
 # ---- Tests ----
