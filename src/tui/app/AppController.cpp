@@ -15,10 +15,16 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include <utility>
 
 namespace typr {
 
 namespace {
+template <class... Ts>
+struct Overloaded : Ts... {
+    using Ts::operator()...;
+};
+
 constexpr std::array<ContentType, 5> kContentCycle = {
     ContentType::CommonWords,
     ContentType::RandomWords,
@@ -259,11 +265,11 @@ AppController::AppController(
     m_contentPaths = ContentLocator::resolve();
 
     m_engineHandles.push_back(m_engine.engine().onEvent([this](const typr::Event& ev) {
-        std::visit([this](const auto& e) {
-            using T = std::decay_t<decltype(e)>;
-            if constexpr (std::is_same_v<T, StartedEvent>) {
+        std::visit(Overloaded{
+            [this](const StartedEvent&) {
                 m_engineActive.store(true, std::memory_order_release);
-            } else if constexpr (std::is_same_v<T, FinishedEvent>) {
+            },
+            [this](const FinishedEvent& e) {
                 m_engineActive.store(false, std::memory_order_release);
                 if (e.reason == FinishReason::Completed ||
                     e.reason == FinishReason::TimedOut ||
@@ -273,7 +279,8 @@ AppController::AppController(
                      e.stats.totalKeystrokes > 0)) {
                     navigateTo(ScreenType::Results);
                 }
-            }
+            },
+            [](const auto&) {},
         }, ev);
     }));
 
@@ -385,7 +392,7 @@ ftxui::Component AppController::root() {
 }
 
 void AppController::navigateTo(ScreenType screen) {
-    m_activeTab = static_cast<int>(screen);
+    m_activeTab = std::to_underlying(screen);
 }
 
 void AppController::tickLoop() {

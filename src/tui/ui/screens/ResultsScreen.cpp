@@ -12,6 +12,7 @@
 #include <ftxui/dom/elements.hpp>
 #include <ftxui/screen/terminal.hpp>
 #include <algorithm>
+#include <format>
 #include <functional>
 #include <string>
 #include <vector>
@@ -136,11 +137,12 @@ ftxui::Component ResultsScreen(
             }) | flex;
         };
 
-        const std::string charsStr =
-            std::to_string(stats.chars.correct) + "/" +
-            std::to_string(stats.chars.incorrect) + "/" +
-            std::to_string(stats.chars.extra) + "/" +
-            std::to_string(stats.chars.missed);
+        const std::string charsStr = std::format(
+            "{}/{}/{}/{}",
+            stats.chars.correct,
+            stats.chars.incorrect,
+            stats.chars.extra,
+            stats.chars.missed);
 
         auto metaRow = hbox(Elements{
             metaCell("test type", tm.label(), th.text),

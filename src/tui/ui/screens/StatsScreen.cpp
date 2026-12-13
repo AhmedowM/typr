@@ -10,7 +10,9 @@
 #include <ftxui/screen/terminal.hpp>
 #include <algorithm>
 #include <array>
+#include <format>
 #include <functional>
+#include <ranges>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -54,12 +56,13 @@ namespace {
     });
 
     std::string weakSummary = ranked.empty() ? "type more to populate heatmap" : "weakest: ";
-    const size_t take = std::min<size_t>(3, ranked.size());
-    for (size_t i = 0; i < take; ++i) {
-        if (i > 0) weakSummary += "  ";
-        weakSummary.push_back(static_cast<char>(ranked[i].codepoint));
-        weakSummary += "(" + std::to_string(static_cast<int>(ranked[i].accuracy())) + "% · " +
-                       std::to_string(static_cast<int>(ranked[i].avgLatencyMs())) + "ms)";
+    for (size_t i = 0; const auto& ks : ranked | std::views::take(3)) {
+        if (i++ > 0) weakSummary += "  ";
+        weakSummary += std::format(
+            "{}({}% · {}ms)",
+            static_cast<char>(ks.codepoint),
+            static_cast<int>(ks.accuracy()),
+            static_cast<int>(ks.avgLatencyMs()));
     }
 
     Elements rowElems;

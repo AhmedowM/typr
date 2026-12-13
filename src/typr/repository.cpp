@@ -3,7 +3,6 @@
 #include <typr/repository.hpp>
 
 #include <algorithm>
-#include <map>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -138,23 +137,20 @@ public:
     [[nodiscard]] Result<void> recordKeyStats(std::span<const KeyStat> stats) override {
         std::lock_guard lock(m_mutex);
         for (const auto& ks : stats) {
-            auto& entry = m_keyStats[ks.codepoint];
-            entry.codepoint = ks.codepoint;
-            entry.hits += ks.hits;
-            entry.misses += ks.misses;
-            entry.totalLatencyMs += ks.totalLatencyMs;
+            auto it = std::ranges::lower_bound(m_keyStats, ks.codepoint, {}, &KeyStat::codepoint);
+            if (it == m_keyStats.end() || it->codepoint != ks.codepoint) {
+                it = m_keyStats.insert(it, KeyStat{ks.codepoint, 0, 0, 0.0});
+            }
+            it->hits += ks.hits;
+            it->misses += ks.misses;
+            it->totalLatencyMs += ks.totalLatencyMs;
         }
         return {};
     }
 
     [[nodiscard]] Result<std::vector<KeyStat>> getKeyStats() const override {
         std::lock_guard lock(m_mutex);
-        std::vector<KeyStat> out;
-        out.reserve(m_keyStats.size());
-        for (const auto& [cp, stat] : m_keyStats) {
-            out.push_back(stat);
-        }
-        return out;
+        return m_keyStats;
     }
 
     [[nodiscard]] Result<void> clearKeyStats() override {
@@ -167,7 +163,7 @@ private:
     mutable std::mutex m_mutex;
     int64_t m_nextId = 1;
     std::vector<SessionData> m_sessions;
-    std::map<char32_t, KeyStat> m_keyStats;
+    std::vector<KeyStat> m_keyStats;
     LogSink m_logSink;
 };
 

@@ -9,7 +9,6 @@
 #include <cctype>
 #include <chrono>
 #include <ctime>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -212,7 +211,7 @@ struct Engine::Impl {
     uint32_t intervalKeystrokes = 0;
     uint32_t intervalErrors = 0;
     std::vector<TimelineSample> timeline;
-    std::map<char32_t, KeyStat> keyStatMap;
+    std::vector<KeyStat> keyStats;
 
     explicit Impl(EngineConfig cfg)
         : config(std::move(cfg)), generator(config.modifiers) {
@@ -299,13 +298,8 @@ struct Engine::Impl {
         return cs;
     }
 
-    [[nodiscard]] std::vector<KeyStat> buildKeyStatsVector() const {
-        std::vector<KeyStat> out;
-        out.reserve(keyStatMap.size());
-        for (const auto& [cp, stat] : keyStatMap) {
-            out.push_back(stat);
-        }
-        return out;
+    [[nodiscard]] const std::vector<KeyStat>& buildKeyStatsVector() const noexcept {
+        return keyStats;
     }
 
     [[nodiscard]] LiveMetrics buildLiveMetrics() const noexcept {
@@ -336,14 +330,16 @@ struct Engine::Impl {
     }
 
     void recordKeyLatency(char32_t cp, bool hit, double latencyMs) {
-        auto& ks = keyStatMap[cp];
-        ks.codepoint = cp;
-        if (hit) {
-            ks.hits += 1;
-        } else {
-            ks.misses += 1;
+        auto it = std::ranges::lower_bound(keyStats, cp, {}, &KeyStat::codepoint);
+        if (it == keyStats.end() || it->codepoint != cp) {
+            it = keyStats.insert(it, KeyStat{cp, 0, 0, 0.0});
         }
-        ks.totalLatencyMs += latencyMs;
+        if (hit) {
+            it->hits += 1;
+        } else {
+            it->misses += 1;
+        }
+        it->totalLatencyMs += latencyMs;
     }
 
     void flushTimelineUpTo(std::chrono::milliseconds elapsed) {
@@ -528,7 +524,7 @@ struct Engine::Impl {
         intervalKeystrokes = 0;
         intervalErrors = 0;
         timeline.clear();
-        keyStatMap.clear();
+        keyStats.clear();
     }
 };
 

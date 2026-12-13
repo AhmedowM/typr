@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <concepts>
+#include <format>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -26,7 +28,7 @@ namespace {
     return fallback;
 }
 
-template <typename IntT>
+template <std::integral IntT>
 [[nodiscard]] IntT parseInt(std::string_view v, IntT fallback) noexcept {
     IntT out = fallback;
     const auto [ptr, ec] = std::from_chars(v.data(), v.data() + v.size(), out);
@@ -135,33 +137,55 @@ bool SettingsStore::save(const std::filesystem::path& path, const UserSettings& 
         ? "tab"
         : (s.quickRestart == QuickRestartKey::Esc ? "esc" : "off");
 
-    out << "# typr user configuration\n"
-        << "[behavior]\n"
-        << "mode_kind=" << toString(s.testMode.kind) << "\n"
-        << "duration_seconds=" << s.testMode.duration.count() << "\n"
-        << "word_count=" << s.testMode.wordCount << "\n"
-        << "stop_on_error=" << toString(s.stopOnError) << "\n"
-        << "confidence_mode=" << toString(s.confidenceMode) << "\n"
-        << "quick_restart=" << qr << "\n\n"
-        << "[content]\n"
-        << "content_type=" << ContentSource::label(s.contentType) << "\n"
-        << "difficulty=" << s.difficulty << "\n"
-        << "min_word_length=" << s.minWordLength << "\n"
-        << "max_word_length=" << s.maxWordLength << "\n"
-        << "punctuation=" << (s.modifiers.punctuation ? "true" : "false") << "\n"
-        << "numbers=" << (s.modifiers.numbers ? "true" : "false") << "\n"
-        << "custom_file=" << s.customFilePath << "\n\n"
-        << "[challenge]\n"
-        << "min_wpm=" << static_cast<int>(s.rules.minWpm) << "\n"
-        << "min_accuracy=" << static_cast<int>(s.rules.minAccuracy) << "\n"
-        << "sudden_death=" << (s.rules.suddenDeath ? "true" : "false") << "\n\n"
-        << "[appearance]\n"
-        << "theme_index=" << s.themeIndex << "\n"
-        << "caret_style=" << (s.caretStyle == CaretStyle::Underline ? "underline" : "block") << "\n"
-        << "show_live_stats=" << (s.showLiveStats ? "true" : "false") << "\n"
-        << "dim_chrome=" << (s.dimChromeWhileTyping ? "true" : "false") << "\n\n"
-        << "[data]\n"
-        << "auto_save=" << (s.autoSave ? "true" : "false") << "\n";
+    out << std::format(
+        "# typr user configuration\n"
+        "[behavior]\n"
+        "mode_kind={}\n"
+        "duration_seconds={}\n"
+        "word_count={}\n"
+        "stop_on_error={}\n"
+        "confidence_mode={}\n"
+        "quick_restart={}\n\n"
+        "[content]\n"
+        "content_type={}\n"
+        "difficulty={}\n"
+        "min_word_length={}\n"
+        "max_word_length={}\n"
+        "punctuation={}\n"
+        "numbers={}\n"
+        "custom_file={}\n\n"
+        "[challenge]\n"
+        "min_wpm={}\n"
+        "min_accuracy={}\n"
+        "sudden_death={}\n\n"
+        "[appearance]\n"
+        "theme_index={}\n"
+        "caret_style={}\n"
+        "show_live_stats={}\n"
+        "dim_chrome={}\n\n"
+        "[data]\n"
+        "auto_save={}\n",
+        toString(s.testMode.kind),
+        s.testMode.duration.count(),
+        s.testMode.wordCount,
+        toString(s.stopOnError),
+        toString(s.confidenceMode),
+        qr,
+        ContentSource::label(s.contentType),
+        s.difficulty,
+        s.minWordLength,
+        s.maxWordLength,
+        s.modifiers.punctuation,
+        s.modifiers.numbers,
+        s.customFilePath,
+        static_cast<int>(s.rules.minWpm),
+        static_cast<int>(s.rules.minAccuracy),
+        s.rules.suddenDeath,
+        s.themeIndex,
+        (s.caretStyle == CaretStyle::Underline ? "underline" : "block"),
+        s.showLiveStats,
+        s.dimChromeWhileTyping,
+        s.autoSave);
 
     return out.good();
 }

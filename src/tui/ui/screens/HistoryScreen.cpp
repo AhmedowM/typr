@@ -9,6 +9,7 @@
 #include <ftxui/dom/elements.hpp>
 #include <algorithm>
 #include <array>
+#include <format>
 #include <functional>
 #include <memory>
 #include <string>
@@ -115,20 +116,20 @@ ftxui::Component HistoryScreen(
             for (int i = start; i < end; ++i) {
                 const auto& s = state->sessions[static_cast<size_t>(i)];
                 const bool isSel = (i == sel);
-                const std::string chars =
-                    std::to_string(s.correctChars) + "/" +
-                    std::to_string(s.incorrectChars) + "/" +
-                    std::to_string(s.extraChars) + "/" +
-                    std::to_string(s.missedChars);
+                const std::string chars = std::format(
+                    "{}/{}/{}/{}",
+                    s.correctChars, s.incorrectChars, s.extraChars, s.missedChars);
 
-                const std::string line = (isSel ? "> " : "  ") +
-                    pad(s.mode, 10) + "  " +
-                    pad(std::to_string(static_cast<int>(s.wpm)), 5) + "  " +
-                    pad(std::to_string(static_cast<int>(s.wpmRaw)), 5) + "  " +
-                    pad(std::to_string(static_cast<int>(s.accuracy)) + "%", 5) + "  " +
-                    pad(std::to_string(static_cast<int>(s.consistency)) + "%", 5) + "  " +
-                    pad(chars, 13) + "  " +
-                    fmtDate(s.timestamp);
+                const std::string line = std::format(
+                    "{}{}  {}  {}  {}  {}  {}  {}",
+                    (isSel ? "> " : "  "),
+                    pad(s.mode, 10),
+                    pad(std::to_string(static_cast<int>(s.wpm)), 5),
+                    pad(std::to_string(static_cast<int>(s.wpmRaw)), 5),
+                    pad(std::format("{}%", static_cast<int>(s.accuracy)), 5),
+                    pad(std::format("{}%", static_cast<int>(s.consistency)), 5),
+                    pad(chars, 13),
+                    fmtDate(s.timestamp));
 
                 Element row = text(line) | color(isSel ? th.accent : th.text);
                 if (isSel) row = applyPanelBg(std::move(row)) | bold;

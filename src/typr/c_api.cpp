@@ -15,6 +15,11 @@
 
 namespace {
 
+template <class... Ts>
+struct Overloaded : Ts... {
+    using Ts::operator()...;
+};
+
 thread_local std::string g_lastError;
 
 void setLastError(std::string_view msg) {
@@ -858,21 +863,17 @@ uint64_t typr_engine_on_event(TyprEngine* engine, TyprEventCallback callback, vo
     if (!engine || !callback) return 0;
     auto handle = engine->engine.onEvent([callback, user_data](const typr::Event& ev) {
         TyprEvent cev{};
-        std::visit([&](const auto& e) {
-            using T = std::decay_t<decltype(e)>;
-            if constexpr (std::is_same_v<T, typr::ReadyEvent>) {
-                cev.type = TYPR_EVENT_READY;
-            } else if constexpr (std::is_same_v<T, typr::StartedEvent>) {
-                cev.type = TYPR_EVENT_STARTED;
-            } else if constexpr (std::is_same_v<T, typr::PausedEvent>) {
-                cev.type = TYPR_EVENT_PAUSED;
-            } else if constexpr (std::is_same_v<T, typr::ResumedEvent>) {
-                cev.type = TYPR_EVENT_RESUMED;
-            } else if constexpr (std::is_same_v<T, typr::FinishedEvent>) {
+        std::visit(Overloaded{
+            [&](const typr::ReadyEvent&)   { cev.type = TYPR_EVENT_READY; },
+            [&](const typr::StartedEvent&) { cev.type = TYPR_EVENT_STARTED; },
+            [&](const typr::PausedEvent&)  { cev.type = TYPR_EVENT_PAUSED; },
+            [&](const typr::ResumedEvent&) { cev.type = TYPR_EVENT_RESUMED; },
+            [&](const typr::FinishedEvent& e) {
                 cev.type = TYPR_EVENT_FINISHED;
                 cev.finish_reason = toCFinishReason(e.reason);
                 cev.stats = toCStats(e.stats);
-            } else if constexpr (std::is_same_v<T, typr::KeystrokeEvent>) {
+            },
+            [&](const typr::KeystrokeEvent& e) {
                 cev.type = TYPR_EVENT_KEYSTROKE;
                 cev.typed_cp = static_cast<uint32_t>(e.typed);
                 cev.expected_cp = static_cast<uint32_t>(e.expected);
@@ -880,19 +881,22 @@ uint64_t typr_engine_on_event(TyprEngine* engine, TyprEventCallback callback, vo
                 cev.char_index = e.charIndex;
                 cev.flag = e.correct;
                 cev.is_extra = e.isExtra;
-            } else if constexpr (std::is_same_v<T, typr::WordCompletedEvent>) {
+            },
+            [&](const typr::WordCompletedEvent& e) {
                 cev.type = TYPR_EVENT_WORD_COMPLETED;
                 cev.word_index = e.wordIndex;
                 cev.flag = e.correct;
-            } else if constexpr (std::is_same_v<T, typr::BackspaceEvent>) {
+            },
+            [&](const typr::BackspaceEvent& e) {
                 cev.type = TYPR_EVENT_BACKSPACE;
                 cev.word_index = e.wordIndex;
                 cev.char_index = e.charIndex;
                 cev.flag = e.erasedWord;
-            } else if constexpr (std::is_same_v<T, typr::ErrorEvent>) {
+            },
+            [&](const typr::ErrorEvent& e) {
                 cev.type = TYPR_EVENT_ERROR;
                 cev.error_code = toCError(e.error.code);
-            }
+            },
         }, ev);
         callback(&cev, user_data);
     });

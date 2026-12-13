@@ -8,6 +8,7 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace typr::ui {
@@ -70,7 +71,7 @@ ftxui::Component SettingsScreen(
         if (st->categoryIdx == 0) {
             // Behavior
             if (st->rowIdx == 0) {
-                const int cur = static_cast<int>(s.testMode.kind);
+                const int cur = std::to_underlying(s.testMode.kind);
                 const int next = (cur + delta + 4) % 4;
                 switch (static_cast<TestModeKind>(next)) {
                     case TestModeKind::Time:  s.testMode = TestMode::time(std::chrono::seconds{30}); break;
@@ -79,19 +80,19 @@ ftxui::Component SettingsScreen(
                     case TestModeKind::Zen:   s.testMode = TestMode::zen(); break;
                 }
             } else if (st->rowIdx == 1) {
-                const int next = (static_cast<int>(s.stopOnError) + delta + 3) % 3;
+                const int next = (std::to_underlying(s.stopOnError) + delta + 3) % 3;
                 s.stopOnError = static_cast<StopOnError>(next);
             } else if (st->rowIdx == 2) {
-                const int next = (static_cast<int>(s.confidenceMode) + delta + 3) % 3;
+                const int next = (std::to_underlying(s.confidenceMode) + delta + 3) % 3;
                 s.confidenceMode = static_cast<ConfidenceMode>(next);
             } else if (st->rowIdx == 3) {
-                const int next = (static_cast<int>(s.quickRestart) + delta + 3) % 3;
+                const int next = (std::to_underlying(s.quickRestart) + delta + 3) % 3;
                 s.quickRestart = static_cast<QuickRestartKey>(next);
             }
         } else if (st->categoryIdx == 1) {
             // Content
             if (st->rowIdx == 0) {
-                const int next = (static_cast<int>(s.contentType) + delta + 5) % 5;
+                const int next = (std::to_underlying(s.contentType) + delta + 5) % 5;
                 s.contentType = static_cast<ContentType>(next);
             } else if (st->rowIdx == 1) {
                 int idx = 0;
