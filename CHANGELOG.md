@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
 ### Added
 - **Unified Monorepo**: Merged `ctypr`, `cpptypr`, and `typr` into a single CMake project producing `typr` (`typr.dll` / `libtypr.so`) and `typr_tui` (`typr.exe` / `typr`).
 - **C++23 Core Engine (`libtypr`)**:
