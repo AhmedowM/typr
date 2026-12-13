@@ -16,7 +16,6 @@ namespace typr::ui {
 
 ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsScreenCallbacks callbacks) {
     using namespace ftxui;
-    using namespace typrpp;
 
     EngineBridge* enginePtr = &engine;
     Storage* storagePtr = &storage;
@@ -27,14 +26,14 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
     auto isNewBest = std::make_shared<bool>(false);
     {
         auto stats = engine.stats();
-        auto best = storage.repo().bestWpm();
-        *isNewBest = !best.has_value() || stats.wpm > best->wpm;
+        auto bestRes = storage.repo().getBestWpm();
+        *isNewBest = !bestRes || !bestRes->has_value() || stats.wpm > (*bestRes)->wpm;
     }
 
     auto renderer = Renderer(std::function<Element(bool)>([enginePtr, storagePtr, isNewBest](bool) {
         auto snap = enginePtr->getSnapshot();
-        auto stats = snap.stats();
-        bool completed = (snap.stopCause() == StopCause::Finished);
+        const auto& stats = snap.stats;
+        bool completed = (snap.stopCause == StopCause::Finished);
 
         auto headerElem = BigText::render(
             completed ? "completed" : "timeout",
@@ -47,7 +46,7 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
             leftCol.push_back(text("  NEW PERSONAL BEST!  ") | color(PB_ORANGE) | bold | center);
         }
 
-        auto timeStr = formatDuration(stats.durationMs);
+        auto timeStr = formatDuration(stats.duration.count());
 
         auto statsGrid = gridbox({
             { StatBoxElement("WPM", std::to_string(static_cast<int>(stats.wpm))), 
@@ -60,7 +59,8 @@ ftxui::Component ResultsScreen(EngineBridge& engine, Storage& storage, ResultsSc
 
         auto leftPanel = vbox(std::move(leftCol)) | size(WIDTH, EQUAL, 50);
 
-        auto recent = storagePtr->repo().getRecent(5);
+        auto recentRes = storagePtr->repo().getRecent(5);
+        auto recent = recentRes ? std::move(*recentRes) : std::vector<SessionData>{};
         Elements historyItems;
         for (const auto& s : recent) {
             std::string line = s.mode + "  " +

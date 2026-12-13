@@ -68,7 +68,7 @@ void AppController::applyProviderSelection() {
 
 AppController::AppController(ftxui::ScreenInteractive& screen, Storage& storage)
     : m_screen(screen)
-    , m_engine(typrpp::EngineMode::Strict, 30)
+    , m_engine(EngineMode::Strict, std::chrono::seconds{30})
     , m_storage(&storage)
 {
     using namespace ftxui;
@@ -82,22 +82,25 @@ AppController::AppController(ftxui::ScreenInteractive& screen, Storage& storage)
     m_contentPaths = ContentLocator::resolve();
 
     // Enable auto-save sessions
-    m_engine.engine().setAutoSave(m_storage->repo(), true);
+    m_engine.engine().setAutoSave(m_storage->repoPtr(), true);
 
-    // Wire navigation engine callbacks
-    m_engineHandles.push_back(m_engine.engine().onFinished([this] {
-        m_pendingNav.store(ScreenType::Results, std::memory_order_release);
-    }));
-    m_engineHandles.push_back(m_engine.engine().onTimeout([this] {
-        m_pendingNav.store(ScreenType::Results, std::memory_order_release);
-    }));
-    m_engineHandles.push_back(m_engine.engine().onIncorrectKeystroke([this] {
-        m_typingState->errorFlashActive.store(true, std::memory_order_release);
-        m_typingState->errorFlashStartMs.store(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()
-            ).count(),
-            std::memory_order_release);
+    // Wire typed engine event listener
+    m_engineHandles.push_back(m_engine.engine().onEvent([this](const typr::Event& ev) {
+        std::visit([this](const auto& e) {
+            using T = std::decay_t<decltype(e)>;
+            if constexpr (std::is_same_v<T, FinishedEvent> || std::is_same_v<T, TimeoutEvent>) {
+                m_pendingNav.store(ScreenType::Results, std::memory_order_release);
+            } else if constexpr (std::is_same_v<T, KeystrokeEvent>) {
+                if (!e.correct) {
+                    m_typingState->errorFlashActive.store(true, std::memory_order_release);
+                    m_typingState->errorFlashStartMs.store(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()
+                        ).count(),
+                        std::memory_order_release);
+                }
+            }
+        }, ev);
     }));
 
     // Main screen
@@ -195,7 +198,7 @@ void AppController::tickLoop() {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
         auto snap = m_engine.getSnapshot();
-        if (snap.state() == typrpp::EngineState::Running) {
+        if (snap.state == EngineState::Running) {
             m_engine.engine().tick();
         }
 

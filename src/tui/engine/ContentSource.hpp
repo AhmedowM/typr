@@ -1,8 +1,9 @@
 #pragma once
 
-#include <typrpp/content.hpp>
+#include <typr/content.hpp>
+
 #include <filesystem>
-#include <string>
+#include <memory>
 #include <string_view>
 
 namespace typr {
@@ -15,12 +16,11 @@ enum class ContentType {
 };
 
 struct ContentSource {
-    /// Returns an empty provider as the initial placeholder for the engine.
-    static typrpp::ContentProvider makeProvider();
+    /// Returns a built-in fallback pangram provider.
+    static std::shared_ptr<IContentProvider> makeProvider();
 
-    /// DB-backed provider. sentencesDb/wordsDb are required for the built-in types.
-    /// filePath is only used when type == File.
-    static typrpp::ContentProvider makeProvider(
+    /// DB- or file-backed provider.
+    static std::shared_ptr<IContentProvider> makeProvider(
         ContentType type,
         const std::filesystem::path& sentencesDb,
         const std::filesystem::path& wordsDb,
@@ -29,4 +29,4 @@ struct ContentSource {
     static std::string_view label(ContentType type);
 };
 
-}
+} // namespace typr

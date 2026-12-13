@@ -16,9 +16,13 @@ ftxui::Component StatsScreen(Storage& storage, StatsScreenCallbacks callbacks) {
     using namespace ftxui;
 
     auto renderer = Renderer(std::function<Element(bool)>([&storage](bool) {
-        auto total = storage.repo().count();
-        auto avgWpm = storage.repo().averageWpm();
-        auto best = storage.repo().bestWpm();
+        auto totalRes = storage.repo().getCount();
+        auto avgRes = storage.repo().getAverageWpm();
+        auto bestRes = storage.repo().getBestWpm();
+
+        const int64_t total = totalRes ? *totalRes : 0;
+        const double avgWpm = avgRes ? *avgRes : 0.0;
+        const auto best = bestRes ? *bestRes : std::optional<SessionData>{std::nullopt};
 
         std::string totalStr = std::to_string(total);
         std::string avgStr = total > 0

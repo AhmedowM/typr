@@ -1,9 +1,9 @@
 #pragma once
 
-#include <typrpp.hpp>
+#include <typr.hpp>
+
 #include <filesystem>
 #include <memory>
-#include <string_view>
 
 namespace typr {
 
@@ -17,11 +17,12 @@ public:
     Storage(Storage&&) = delete;
     Storage& operator=(Storage&&) = delete;
 
-    typrpp::Repository& repo() { return *m_repo; }
-    const typrpp::Repository& repo() const { return *m_repo; }
+    std::shared_ptr<IRepository> repoPtr() const { return m_repo; }
+    IRepository& repo() { return *m_repo; }
+    const IRepository& repo() const { return *m_repo; }
 
 private:
-    std::unique_ptr<typrpp::Repository> m_repo;
+    std::shared_ptr<IRepository> m_repo;
 };
 
-}
+} // namespace typr

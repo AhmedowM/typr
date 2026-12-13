@@ -19,22 +19,23 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
 
     auto renderer = Renderer(std::function<Element(bool)>([enginePtr, state](bool) {
         auto snap = enginePtr->getSnapshot();
-        bool idle = (snap.state() == typrpp::EngineState::Idle &&
-                     snap.stopCause() == typrpp::StopCause::None);
+        bool idle = snap.isIdle();
 
         Element textArea;
         if (idle) {
             textArea = text("Press [SPACE] or [ENTER] to start") | center | dim | flex;
         } else {
-            auto textView = snap.text();
-            auto cursor = snap.cursorIndex();
-            auto len = snap.length();
+            const auto cursor = snap.cursorIndex;
+            const auto len = snap.length();
 
             Elements chars;
+            chars.reserve(len);
             for (size_t i = 0; i < len; ++i) {
-                Element ch = text(std::string(1, textView[i]));
+                std::string glyph;
+                typr::utf8::appendCodepoint(snap.codepoints[i], glyph);
+                Element ch = text(glyph);
                 if (i < cursor) {
-                    if (snap.isIncorrect(i))
+                    if (snap.isIncorrectAt(i))
                         ch |= color(ERROR_RED) | bold;
                     else
                         ch |= color(SUCCESS_GREEN);
@@ -66,8 +67,8 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
         cfg.showHints = state->showSettingsHints;
         auto settingsElem = SettingsBarElement(cfg);
 
-        auto stats = snap.stats();
-        auto elapsedStr = formatDuration(stats.durationMs);
+        const auto& stats = snap.stats;
+        auto elapsedStr = formatDuration(stats.duration.count());
         std::string accuracyStr = std::to_string(static_cast<int>(stats.accuracy)) + "%";
         std::string speedStr = std::to_string(static_cast<int>(stats.wpm));
         std::string rawStr = std::to_string(static_cast<int>(stats.wpmRaw));
@@ -91,8 +92,7 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
 
     return renderer | CatchEvent(std::function<bool(Event)>([enginePtr, state](Event event) {
         auto snap = enginePtr->getSnapshot();
-        bool idle = (snap.state() == typrpp::EngineState::Idle &&
-                     snap.stopCause() == typrpp::StopCause::None);
+        bool idle = snap.isIdle();
 
         if (event == Event::Escape) {
             if (!idle) enginePtr->stop();
@@ -114,21 +114,21 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
             }
             if (event == Event::CtrlS) {
                 auto mode = enginePtr->engine().mode();
-                if (mode == typrpp::EngineMode::Strict) {
-                    enginePtr->engine().setMode(typrpp::EngineMode::Flow);
+                if (mode == EngineMode::Strict) {
+                    enginePtr->engine().setMode(EngineMode::Flow);
                     state->modeLabel = "FLOW";
                 } else {
-                    enginePtr->engine().setMode(typrpp::EngineMode::Strict);
+                    enginePtr->engine().setMode(EngineMode::Strict);
                     state->modeLabel = "STRICT";
                 }
                 return true;
             }
             if (event == Event::CtrlT) {
-                auto t = enginePtr->engine().timeout();
-                if (t == 0) { enginePtr->engine().setTimeout(15); state->timeoutLabel = "15s"; }
-                else if (t == 15) { enginePtr->engine().setTimeout(30); state->timeoutLabel = "30s"; }
-                else if (t == 30) { enginePtr->engine().setTimeout(60); state->timeoutLabel = "60s"; }
-                else { enginePtr->engine().setTimeout(0); state->timeoutLabel = "none"; }
+                auto t = enginePtr->engine().timeout().count();
+                if (t == 0) { enginePtr->engine().setTimeout(std::chrono::seconds{15}); state->timeoutLabel = "15s"; }
+                else if (t == 15) { enginePtr->engine().setTimeout(std::chrono::seconds{30}); state->timeoutLabel = "30s"; }
+                else if (t == 30) { enginePtr->engine().setTimeout(std::chrono::seconds{60}); state->timeoutLabel = "60s"; }
+                else { enginePtr->engine().setTimeout(std::chrono::seconds{0}); state->timeoutLabel = "none"; }
                 return true;
             }
             return false;
@@ -142,7 +142,7 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
         if (event.is_character()) {
             auto ch = event.character();
             if (!ch.empty()) {
-                enginePtr->keyPress(ch[0]);
+                enginePtr->keyPressUtf8(ch);
             }
             return true;
         }

@@ -2,7 +2,7 @@
 #include "../BigText.hpp"
 #include "../Theme.hpp"
 #include "version.hpp"
-#include <typrpp.hpp>
+#include <typr.hpp>
 #include <ftxui/component/component.hpp>
 #include <ftxui/component/event.hpp>
 #include <ftxui/dom/elements.hpp>
@@ -15,8 +15,7 @@ ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
 
     auto renderer = Renderer(std::function<Element(bool)>([onMain = callbacks.onMain](bool) {
         auto typrVer = TYPR_VERSION;
-        auto typrppVer = std::string(typrpp::Version()());
-        auto libtyprVer = std::string(typrpp::EngineVersion()());
+        auto libtyprVer = std::string(typr::Version()());
         auto ftxuiVer = FTXUI_VERSION;
         auto sqliteVer = SQLITE_VERSION;
 
@@ -34,10 +33,10 @@ ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
         });
 
         auto typrppBox = vbox(Elements{
-            BigText::render("typrpp", Color::Default, true),
+            BigText::render("libtypr", Color::Default, true),
             separator(),
-            text("v" + typrppVer) | center | bold,
-            text("C++23 wrapper around libtypr for building typing-test applications") | center | dim,
+            text("v" + libtyprVer) | center | bold,
+            text("C++23 typing engine core with stable C ABI & UTF-8 support") | center | dim,
         }) | borderRounded;
 
         auto libEntry = [](std::string name, std::string ver, std::string desc) {
@@ -51,7 +50,7 @@ ftxui::Component InfoScreen(InfoScreenCallbacks callbacks) {
         };
 
         auto libraryBox = vbox(Elements{
-            libEntry("libtypr", "v" + libtyprVer, "C17 typing engine with per-character accuracy & SQLite-backed persistence"),
+            libEntry("libtypr", "v" + libtyprVer, "C++23 typing engine + extern \"C\" ABI with UTF-8 & optional SQLite"),
             separator(),
             libEntry("ftxui", ftxuiVer, "C++ Terminal UI framework powering the component system"),
             separator(),

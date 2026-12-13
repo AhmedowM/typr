@@ -60,7 +60,7 @@ private:
 
     ContentPaths m_contentPaths;
 
-    std::vector<typrpp::CallbackHandle> m_engineHandles;
+    std::vector<CallbackHandle> m_engineHandles;
 
     std::thread m_tickThread;
     std::atomic<bool> m_tickRunning{true};

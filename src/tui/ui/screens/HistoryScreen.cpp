@@ -19,7 +19,7 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
     using namespace ftxui;
 
     struct HistoryState {
-        std::vector<typrpp::SessionData> sessions;
+        std::vector<SessionData> sessions;
         int selectedIndex = -1;
     };
     auto state = std::make_shared<HistoryState>();
@@ -41,7 +41,9 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
     };
 
     // Initial load
-    state->sessions = storage.repo().getRecent(50);
+    if (auto res = storage.repo().getRecent(50)) {
+        state->sessions = std::move(*res);
+    }
     clampSelected();
 
     auto renderer = Renderer(std::function<Element(bool)>([state, fmtDate = std::move(fmtDate), pad = std::move(pad), &storage](bool) {
@@ -144,7 +146,9 @@ ftxui::Component HistoryScreen(Storage& storage, HistoryScreenCallbacks callback
             if (state->selectedIndex >= 0 && state->selectedIndex < n) {
                 auto id = state->sessions[state->selectedIndex].id;
                 [[maybe_unused]] auto deleted = storage.repo().deleteSession(id);
-                state->sessions = storage.repo().getRecent(50);
+                if (auto res = storage.repo().getRecent(50)) {
+                    state->sessions = std::move(*res);
+                }
                 if (state->selectedIndex >= static_cast<int>(state->sessions.size())) {
                     state->selectedIndex = state->sessions.empty() ? -1 : static_cast<int>(state->sessions.size()) - 1;
                 }

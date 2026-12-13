@@ -1,13 +1,16 @@
 #pragma once
 
-#include <typrpp.hpp>
+#include <typr.hpp>
+
+#include <chrono>
 #include <memory>
+#include <string_view>
 
 namespace typr {
 
 class EngineBridge {
 public:
-    EngineBridge(typrpp::EngineMode mode, uint16_t timeout);
+    EngineBridge(EngineMode mode, std::chrono::seconds timeout);
     ~EngineBridge() = default;
 
     EngineBridge(const EngineBridge&) = delete;
@@ -20,20 +23,20 @@ public:
     void reset();
 
     void keyPress(char key);
+    void keyPressUtf8(std::string_view utf8Char);
     void backspacePress();
 
-    typrpp::Snapshot getSnapshot();
-    typrpp::SessionStats stats();
+    Snapshot getSnapshot() const;
+    SessionStats stats() const;
 
-    void setContentProvider(typrpp::ContentProvider provider);
+    void setContentProvider(std::shared_ptr<IContentProvider> provider);
 
-    typrpp::Engine& engine() { return *m_engine; }
-    const typrpp::Engine& engine() const { return *m_engine; }
+    Engine& engine() { return *m_engine; }
+    const Engine& engine() const { return *m_engine; }
 
 private:
-    std::unique_ptr<typrpp::Logger> m_logger;
-    typrpp::ContentProvider m_provider;
-    std::unique_ptr<typrpp::Engine> m_engine;
+    std::shared_ptr<Logger> m_logger;
+    std::unique_ptr<Engine> m_engine;
 };
 
-}
+} // namespace typr
