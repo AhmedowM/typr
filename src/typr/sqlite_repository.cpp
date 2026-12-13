@@ -1,0 +1,298 @@
+#include <typr/repository.hpp>
+
+#include <sqlite3.h>
+
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace typr::detail {
+
+namespace {
+
+constexpr const char* kSchemaSql = R"sql(
+CREATE TABLE IF NOT EXISTS sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    total_chars INTEGER NOT NULL,
+    correct_chars INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    wpm REAL NOT NULL,
+    wpm_raw REAL NOT NULL,
+    accuracy REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_mode ON sessions(mode);
+CREATE INDEX IF NOT EXISTS idx_sessions_timestamp ON sessions(timestamp);
+)sql";
+
+struct SqliteDbDeleter {
+    void operator()(sqlite3* db) const noexcept {
+        if (db) {
+            sqlite3_close(db);
+        }
+    }
+};
+
+struct SqliteStmtDeleter {
+    void operator()(sqlite3_stmt* stmt) const noexcept {
+        if (stmt) {
+            sqlite3_finalize(stmt);
+        }
+    }
+};
+
+using SqliteDb = std::unique_ptr<sqlite3, SqliteDbDeleter>;
+using SqliteStmt = std::unique_ptr<sqlite3_stmt, SqliteStmtDeleter>;
+
+[[nodiscard]] SessionData rowToSessionData(sqlite3_stmt* stmt) {
+    SessionData data{};
+    data.id = sqlite3_column_int64(stmt, 0);
+    if (const auto* ts = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1))) {
+        data.timestamp = ts;
+    }
+    if (const auto* mode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2))) {
+        data.mode = mode;
+    }
+    data.totalChars = sqlite3_column_int64(stmt, 3);
+    data.correctChars = sqlite3_column_int64(stmt, 4);
+    data.durationMs = sqlite3_column_int64(stmt, 5);
+    data.wpm = sqlite3_column_double(stmt, 6);
+    data.wpmRaw = sqlite3_column_double(stmt, 7);
+    data.accuracy = sqlite3_column_double(stmt, 8);
+    return data;
+}
+
+class SqliteRepository final : public IRepository {
+public:
+    explicit SqliteRepository(SqliteDb db) noexcept
+        : m_db(std::move(db)) {}
+
+    void setLogger(std::shared_ptr<ILogger> logger) override {
+        std::lock_guard lock(m_mutex);
+        m_logger = std::move(logger);
+    }
+
+    [[nodiscard]] Result<int64_t> saveSession(const SessionData& data) override {
+        std::lock_guard lock(m_mutex);
+        constexpr const char* sql =
+            "INSERT INTO sessions (timestamp, mode, total_chars, correct_chars, "
+            "duration_ms, wpm, wpm_raw, accuracy) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+
+        auto stmtRes = prepare(sql);
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        auto& stmt = *stmtRes;
+
+        sqlite3_bind_text(stmt.get(), 1, data.timestamp.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.get(), 2, data.mode.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt.get(), 3, data.totalChars);
+        sqlite3_bind_int64(stmt.get(), 4, data.correctChars);
+        sqlite3_bind_int64(stmt.get(), 5, data.durationMs);
+        sqlite3_bind_double(stmt.get(), 6, data.wpm);
+        sqlite3_bind_double(stmt.get(), 7, data.wpmRaw);
+        sqlite3_bind_double(stmt.get(), 8, data.accuracy);
+
+        if (sqlite3_step(stmt.get()) != SQLITE_DONE) {
+            return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+        }
+        return static_cast<int64_t>(sqlite3_last_insert_rowid(m_db.get()));
+    }
+
+    [[nodiscard]] Result<std::optional<SessionData>> getSession(int64_t id) const override {
+        std::lock_guard lock(m_mutex);
+        constexpr const char* sql =
+            "SELECT id, timestamp, mode, total_chars, correct_chars, duration_ms, "
+            "wpm, wpm_raw, accuracy FROM sessions WHERE id = ?";
+
+        auto stmtRes = prepare(sql);
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        auto& stmt = *stmtRes;
+
+        sqlite3_bind_int64(stmt.get(), 1, id);
+        const int rc = sqlite3_step(stmt.get());
+        if (rc == SQLITE_ROW) {
+            return std::optional<SessionData>{rowToSessionData(stmt.get())};
+        }
+        if (rc == SQLITE_DONE) {
+            return std::optional<SessionData>{std::nullopt};
+        }
+        return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+    }
+
+    [[nodiscard]] Result<std::vector<SessionData>> getAll() const override {
+        std::lock_guard lock(m_mutex);
+        constexpr const char* sql =
+            "SELECT id, timestamp, mode, total_chars, correct_chars, duration_ms, "
+            "wpm, wpm_raw, accuracy FROM sessions ORDER BY id DESC";
+        return queryList(sql);
+    }
+
+    [[nodiscard]] Result<std::vector<SessionData>> getRecent(int64_t limit) const override {
+        if (limit <= 0) {
+            return std::vector<SessionData>{};
+        }
+        std::lock_guard lock(m_mutex);
+        constexpr const char* sql =
+            "SELECT id, timestamp, mode, total_chars, correct_chars, duration_ms, "
+            "wpm, wpm_raw, accuracy FROM sessions ORDER BY id DESC LIMIT ?";
+
+        auto stmtRes = prepare(sql);
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        auto& stmt = *stmtRes;
+        sqlite3_bind_int64(stmt.get(), 1, limit);
+        return collectRows(stmt.get());
+    }
+
+    [[nodiscard]] Result<int64_t> getCount() const override {
+        std::lock_guard lock(m_mutex);
+        auto stmtRes = prepare("SELECT COUNT(*) FROM sessions");
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        const int rc = sqlite3_step(stmtRes->get());
+        if (rc == SQLITE_ROW) {
+            return static_cast<int64_t>(sqlite3_column_int64(stmtRes->get(), 0));
+        }
+        return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+    }
+
+    [[nodiscard]] Result<bool> deleteSession(int64_t id) override {
+        std::lock_guard lock(m_mutex);
+        auto stmtRes = prepare("DELETE FROM sessions WHERE id = ?");
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        sqlite3_bind_int64(stmtRes->get(), 1, id);
+        if (sqlite3_step(stmtRes->get()) != SQLITE_DONE) {
+            return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+        }
+        return sqlite3_changes(m_db.get()) > 0;
+    }
+
+    [[nodiscard]] Result<void> clearAll() override {
+        std::lock_guard lock(m_mutex);
+        char* errMsg = nullptr;
+        if (sqlite3_exec(m_db.get(), "DELETE FROM sessions", nullptr, nullptr, &errMsg) != SQLITE_OK) {
+            const std::string msg = errMsg ? errMsg : sqlite3_errmsg(m_db.get());
+            if (errMsg) sqlite3_free(errMsg);
+            return makeError(ErrorCode::StorageFailed, msg);
+        }
+        return {};
+    }
+
+    [[nodiscard]] Result<std::optional<SessionData>> getBestWpm() const override {
+        std::lock_guard lock(m_mutex);
+        constexpr const char* sql =
+            "SELECT id, timestamp, mode, total_chars, correct_chars, duration_ms, "
+            "wpm, wpm_raw, accuracy FROM sessions ORDER BY wpm DESC LIMIT 1";
+        return querySingle(sql);
+    }
+
+    [[nodiscard]] Result<std::optional<SessionData>> getBestRawWpm() const override {
+        std::lock_guard lock(m_mutex);
+        constexpr const char* sql =
+            "SELECT id, timestamp, mode, total_chars, correct_chars, duration_ms, "
+            "wpm, wpm_raw, accuracy FROM sessions ORDER BY wpm_raw DESC LIMIT 1";
+        return querySingle(sql);
+    }
+
+    [[nodiscard]] Result<double> getAverageWpm() const override {
+        std::lock_guard lock(m_mutex);
+        auto stmtRes = prepare("SELECT COALESCE(AVG(wpm), 0.0) FROM sessions");
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        if (sqlite3_step(stmtRes->get()) == SQLITE_ROW) {
+            return sqlite3_column_double(stmtRes->get(), 0);
+        }
+        return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+    }
+
+    [[nodiscard]] Result<std::vector<SessionData>> getSessionsByMode(std::string_view mode) const override {
+        std::lock_guard lock(m_mutex);
+        constexpr const char* sql =
+            "SELECT id, timestamp, mode, total_chars, correct_chars, duration_ms, "
+            "wpm, wpm_raw, accuracy FROM sessions WHERE mode = ? ORDER BY id DESC";
+
+        auto stmtRes = prepare(sql);
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        auto& stmt = *stmtRes;
+        sqlite3_bind_text(stmt.get(), 1, mode.data(), static_cast<int>(mode.size()), SQLITE_TRANSIENT);
+        return collectRows(stmt.get());
+    }
+
+private:
+    [[nodiscard]] Result<SqliteStmt> prepare(const char* sql) const {
+        sqlite3_stmt* raw = nullptr;
+        if (sqlite3_prepare_v2(m_db.get(), sql, -1, &raw, nullptr) != SQLITE_OK) {
+            return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+        }
+        return SqliteStmt(raw);
+    }
+
+    [[nodiscard]] Result<std::vector<SessionData>> collectRows(sqlite3_stmt* stmt) const {
+        std::vector<SessionData> out;
+        int rc = SQLITE_OK;
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            out.push_back(rowToSessionData(stmt));
+        }
+        if (rc != SQLITE_DONE) {
+            return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+        }
+        return out;
+    }
+
+    [[nodiscard]] Result<std::vector<SessionData>> queryList(const char* sql) const {
+        auto stmtRes = prepare(sql);
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        return collectRows(stmtRes->get());
+    }
+
+    [[nodiscard]] Result<std::optional<SessionData>> querySingle(const char* sql) const {
+        auto stmtRes = prepare(sql);
+        if (!stmtRes) return std::unexpected(stmtRes.error());
+        const int rc = sqlite3_step(stmtRes->get());
+        if (rc == SQLITE_ROW) {
+            return std::optional<SessionData>{rowToSessionData(stmtRes->get())};
+        }
+        if (rc == SQLITE_DONE) {
+            return std::optional<SessionData>{std::nullopt};
+        }
+        return makeError(ErrorCode::StorageFailed, sqlite3_errmsg(m_db.get()));
+    }
+
+    mutable std::mutex m_mutex;
+    SqliteDb m_db;
+    std::shared_ptr<ILogger> m_logger;
+};
+
+} // namespace
+
+Result<std::shared_ptr<IRepository>> openSqliteRepositoryImpl(std::string dbPath) {
+    if (dbPath != ":memory:") {
+        std::error_code ec;
+        const auto parent = std::filesystem::path(dbPath).parent_path();
+        if (!parent.empty()) {
+            std::filesystem::create_directories(parent, ec);
+        }
+    }
+
+    sqlite3* rawDb = nullptr;
+    if (sqlite3_open(dbPath.c_str(), &rawDb) != SQLITE_OK) {
+        const std::string msg = rawDb ? sqlite3_errmsg(rawDb) : "out of memory";
+        SqliteDb guard(rawDb);
+        return makeError(ErrorCode::StorageFailed, "Failed to open SQLite DB '" + dbPath + "': " + msg);
+    }
+    SqliteDb db(rawDb);
+
+    // Enable WAL mode for better concurrent read/write performance (ignore errors on :memory:)
+    sqlite3_exec(db.get(), "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;", nullptr, nullptr, nullptr);
+
+    char* errMsg = nullptr;
+    if (sqlite3_exec(db.get(), kSchemaSql, nullptr, nullptr, &errMsg) != SQLITE_OK) {
+        const std::string msg = errMsg ? errMsg : sqlite3_errmsg(db.get());
+        if (errMsg) sqlite3_free(errMsg);
+        return makeError(ErrorCode::StorageFailed, "Failed to initialize sessions schema: " + msg);
+    }
+
+    return std::make_shared<SqliteRepository>(std::move(db));
+}
+
+} // namespace typr::detail
