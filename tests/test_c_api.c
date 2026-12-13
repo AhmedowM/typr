@@ -155,7 +155,26 @@ static void test_sudden_death_and_pb_by_mode(void) {
     TyprSessionData best = {0};
     CHECK(typr_repo_get_best_wpm_by_mode(repo, "time:15", &best));
     CHECK(best.wpm > 102.0);
+
+    TyprKeyStat ks[2] = {
+        { 'a', 10, 1, 800.0 },
+        { 'z', 4, 2, 600.0 },
+    };
+    CHECK(typr_repo_record_key_stats(repo, ks, 2) == TYPR_OK);
+    size_t ks_count = 0;
+    TyprKeyStat* loaded_ks = typr_repo_get_key_stats(repo, &ks_count);
+    CHECK(loaded_ks != NULL && ks_count == 2);
+    CHECK(loaded_ks[0].codepoint == 'a' && loaded_ks[0].hits == 10);
+    typr_key_stats_free(loaded_ks);
+    CHECK(typr_repo_clear_key_stats(repo) == TYPR_OK);
     typr_repo_destroy(repo);
+
+    TyprContentProvider* base = typr_content_from_string("cat dog zebra quiz");
+    uint32_t weak_cp[1] = { 'z' };
+    TyprContentProvider* weak = typr_content_weak_keys(base, weak_cp, 1);
+    CHECK(weak != NULL);
+    typr_content_destroy(weak);
+    typr_content_destroy(base);
 }
 
 int main(void) {

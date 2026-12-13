@@ -1,6 +1,7 @@
 /**
  * @file stats.hpp
- * @brief Monkeytype/Keybr-grade typing telemetry, persisted session records, and pure WPM math.
+ * @brief Monkeytype/Keybr-grade typing telemetry, zero-allocation @ref LiveMetrics,
+ *        full @ref SessionStats, and persisted @ref SessionData.
  */
 #pragma once
 
@@ -8,7 +9,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <span>
 #include <string>
 #include <vector>
 
@@ -35,6 +35,23 @@ struct TYPR_API CharStats {
 };
 
 /**
+ * @brief Zero-allocation scalar metrics for real-time frame rendering in @ref SnapshotView.
+ */
+struct TYPR_API LiveMetrics {
+    std::chrono::milliseconds duration{0}; ///< Active elapsed typing duration in milliseconds.
+    CharStats chars;                       ///< Four-way character breakdown.
+    uint32_t correctKeystrokes = 0;        ///< Total matching keystrokes (including backspaced ones).
+    uint32_t incorrectKeystrokes = 0;      ///< Total mistyped keystrokes.
+    uint32_t totalKeystrokes = 0;          ///< Total keystrokes recorded (correct + incorrect).
+    double accuracy = 100.0;               ///< Keystroke accuracy percentage in [0, 100].
+    double wpm = 0.0;                      ///< Net WPM: (chars.correct / 5) / minutes.
+    double wpmRaw = 0.0;                   ///< Raw WPM: ((chars.correct + chars.incorrect + chars.extra) / 5) / minutes.
+    double consistency = 100.0;            ///< WPM consistency percentage in [0, 100].
+
+    [[nodiscard]] bool operator==(const LiveMetrics&) const = default;
+};
+
+/**
  * @brief One-second telemetry sample for live and post-session WPM/error charts.
  */
 struct TYPR_API TimelineSample {
@@ -54,6 +71,9 @@ struct TYPR_API KeyStat {
     uint32_t hits = 0;           ///< Number of times typed correctly.
     uint32_t misses = 0;         ///< Number of times mistyped.
     double totalLatencyMs = 0.0; ///< Cumulative inter-keystroke latency in milliseconds.
+
+    /** @brief Return @ref codepoint encoded as a UTF-8 string. */
+    [[nodiscard]] std::string utf8() const;
 
     /** @brief Total attempts for this codepoint. */
     [[nodiscard]] constexpr uint32_t total() const noexcept {
@@ -121,34 +141,5 @@ struct TYPR_API SessionData {
 };
 
 TYPR_MSVC_WARNING_POP
-
-/**
- * @brief Compute Monkeytype-style WPM consistency percentage from per-second raw WPM samples.
- *
- * Uses @c clamp(100 * (1 - stddev / mean), 0, 100). Returns 100.0 when fewer
- * than 2 samples are available or when the mean is zero.
- *
- * @param timeline Per-second samples.
- * @return Consistency percentage in [0, 100].
- */
-[[nodiscard]] TYPR_API double computeConsistency(
-    std::span<const TimelineSample> timeline) noexcept;
-
-/**
- * @brief Pure calculation of accuracy, net WPM, raw WPM, and consistency.
- *
- * @param chars             Four-way character breakdown.
- * @param correctKeystrokes Number of matching keystrokes.
- * @param totalKeystrokes   Total keystrokes recorded.
- * @param duration          Elapsed typing time.
- * @param timeline          Optional per-second timeline samples used for consistency.
- * @return Populated @ref SessionStats (with @ref SessionStats::timestamp left empty).
- */
-[[nodiscard]] TYPR_API SessionStats computeSessionStats(
-    const CharStats& chars,
-    uint32_t correctKeystrokes,
-    uint32_t totalKeystrokes,
-    std::chrono::milliseconds duration,
-    std::span<const TimelineSample> timeline = {});
 
 } // namespace typr

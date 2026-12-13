@@ -13,7 +13,6 @@
 #include <typr/repository.hpp>
 #include <typr/snapshot.hpp>
 #include <typr/stats.hpp>
-#include <typr/text_pipeline.hpp>
 
 #include <chrono>
 #include <cstddef>
@@ -101,6 +100,28 @@ struct TYPR_API TestMode {
     [[nodiscard]] std::string label() const;
 
     [[nodiscard]] bool operator==(const TestMode&) const = default;
+};
+
+/**
+ * @brief Configuration for normalizing raw UTF-8 text before word tokenization.
+ */
+struct TYPR_API NormalizerOptions {
+    bool normalizeSmartQuotes = true; ///< Map curly quotes ('‘'/'’'/'“'/'”') to ASCII '\'' / '"'.
+    bool normalizeDashes = true;      ///< Map en/em dashes ('–'/'—') to '-' and ellipsis ('…') to "...".
+    bool stripControlChars = true;    ///< Drop ASCII control chars other than whitespace.
+
+    [[nodiscard]] bool operator==(const NormalizerOptions&) const = default;
+};
+
+/**
+ * @brief Modifiers applied to generated word streams.
+ */
+struct TYPR_API TextModifiers {
+    bool punctuation = false; ///< Inject sentence capitalization and common punctuation marks.
+    bool numbers = false;     ///< Inject realistic 1-4 digit numbers into the word stream.
+    uint64_t seed = 0;        ///< Deterministic PRNG seed (0 = non-deterministic entropy).
+
+    [[nodiscard]] bool operator==(const TextModifiers&) const = default;
 };
 
 /**
@@ -198,6 +219,11 @@ public:
     void reset();
 
     /**
+     * @brief Reset and immediately start a new session in one call.
+     */
+    [[nodiscard]] Result<void> restart();
+
+    /**
      * @brief Advance the session timer, sample per-second telemetry, and trigger timeout if expired.
      */
     void tick();
@@ -258,7 +284,8 @@ public:
     // ── Configuration ────────────────────────────────────────────────────────
 
     [[nodiscard]] const TestMode& testMode() const noexcept;
-    void setTestMode(TestMode mode) noexcept;
+    /** @brief Update @ref TestMode (returns @ref ErrorCode::AlreadyRunning if active/paused). */
+    [[nodiscard]] Result<void> setTestMode(TestMode mode) noexcept;
 
     [[nodiscard]] StopOnError stopOnError() const noexcept;
     void setStopOnError(StopOnError policy) noexcept;
@@ -267,12 +294,14 @@ public:
     void setConfidenceMode(ConfidenceMode mode) noexcept;
 
     [[nodiscard]] const TextModifiers& modifiers() const noexcept;
-    void setModifiers(TextModifiers modifiers) noexcept;
+    /** @brief Update @ref TextModifiers (returns @ref ErrorCode::AlreadyRunning if active/paused). */
+    [[nodiscard]] Result<void> setModifiers(TextModifiers modifiers) noexcept;
 
     [[nodiscard]] const SessionRules& rules() const noexcept;
     void setRules(SessionRules rules) noexcept;
 
-    void setContentProvider(std::shared_ptr<IContentProvider> provider);
+    /** @brief Replace content provider (returns @ref ErrorCode::AlreadyRunning if active/paused). */
+    [[nodiscard]] Result<void> setContentProvider(std::shared_ptr<IContentProvider> provider);
     void setAutoSave(std::shared_ptr<IRepository> repo, bool enabled);
     void setLogSink(LogSink sink);
 

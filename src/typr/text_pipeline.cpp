@@ -1,5 +1,5 @@
-#include <typr/text_pipeline.hpp>
-#include <typr/utf8.hpp>
+#include "text_pipeline.hpp"
+#include "utf8.hpp"
 
 #include <array>
 #include <cctype>
@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-namespace typr {
+namespace typr::detail {
 
 namespace {
 
@@ -224,4 +224,4 @@ std::vector<std::string> WordGenerator::transform(std::span<const std::string> r
     return out;
 }
 
-} // namespace typr
+} // namespace typr::detail

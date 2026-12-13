@@ -261,6 +261,10 @@ TYPR_API TyprContentProvider* typr_content_from_string(const char* text);
 TYPR_API TyprContentProvider* typr_content_from_quote(const char* text, const char* source, const char* author);
 TYPR_API TyprContentProvider* typr_content_from_file(const char* filepath, const TyprContentQuery* query);
 TYPR_API TyprContentProvider* typr_content_from_sqlite(const char* db_path, const TyprContentQuery* query);
+TYPR_API TyprContentProvider* typr_content_weak_keys(
+    TyprContentProvider* base,
+    const uint32_t* target_codepoints,
+    size_t count);
 TYPR_API void typr_content_destroy(TyprContentProvider* provider);
 TYPR_API void typr_content_reset(TyprContentProvider* provider);
 TYPR_API bool typr_content_is_exhausted(const TyprContentProvider* provider);
@@ -287,6 +291,14 @@ TYPR_API bool typr_repo_get_best_raw_wpm(const TyprRepository* repo, TyprSession
 TYPR_API double typr_repo_get_average_wpm(const TyprRepository* repo);
 TYPR_API void typr_sessions_free(TyprSessionData* sessions);
 
+TYPR_API TyprErrorCode typr_repo_record_key_stats(
+    TyprRepository* repo,
+    const TyprKeyStat* stats,
+    size_t count);
+TYPR_API TyprKeyStat* typr_repo_get_key_stats(const TyprRepository* repo, size_t* out_count);
+TYPR_API TyprErrorCode typr_repo_clear_key_stats(TyprRepository* repo);
+TYPR_API void typr_key_stats_free(TyprKeyStat* stats);
+
 /* ── Engine ─────────────────────────────────────────────────────────────────── */
 
 TYPR_API TyprEngine* typr_engine_create(const TyprEngineConfig* config);
@@ -297,6 +309,7 @@ TYPR_API TyprErrorCode typr_engine_stop(TyprEngine* engine);
 TYPR_API TyprErrorCode typr_engine_pause(TyprEngine* engine);
 TYPR_API TyprErrorCode typr_engine_resume(TyprEngine* engine);
 TYPR_API void typr_engine_reset(TyprEngine* engine);
+TYPR_API TyprErrorCode typr_engine_restart(TyprEngine* engine);
 TYPR_API void typr_engine_tick(TyprEngine* engine);
 
 TYPR_API void typr_engine_key_press(TyprEngine* engine, uint32_t codepoint);

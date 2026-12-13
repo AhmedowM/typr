@@ -1,4 +1,6 @@
 #include <typr.hpp>
+#include "text_pipeline.hpp"
+#include "utf8.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -43,10 +45,10 @@ void typeString(typr::Engine& engine, std::string_view text, FakeClock* clock = 
 
 void testTextPipelineAndGenerator() {
     const std::string raw = "  \t\u201CHello\u201D \u2014  world\u2026\n\r\t it\u2019s  ok \x07 ";
-    const std::string norm = typr::normalizeText(raw);
+    const std::string norm = typr::detail::normalizeText(raw);
     CHECK(norm == "\"Hello\" - world... it's ok");
 
-    const auto tokens = typr::tokenizeWords(raw);
+    const auto tokens = typr::detail::tokenizeWords(raw);
     CHECK(tokens.size() == 5);
     CHECK(tokens[0] == "\"Hello\"");
     CHECK(tokens[1] == "-");
@@ -55,8 +57,8 @@ void testTextPipelineAndGenerator() {
     CHECK(tokens[4] == "ok");
 
     std::vector<std::string> base = {"the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog"};
-    typr::WordGenerator gen1(typr::TextModifiers{true, true, 42});
-    typr::WordGenerator gen2(typr::TextModifiers{true, true, 42});
+    typr::detail::WordGenerator gen1(typr::TextModifiers{true, true, 42});
+    typr::detail::WordGenerator gen2(typr::TextModifiers{true, true, 42});
     const auto out1 = gen1.transform(base);
     const auto out2 = gen2.transform(base);
     CHECK(out1 == out2);
@@ -345,12 +347,30 @@ void testSessionRulesWeakKeysAndRepoKeyStats() {
         auto weak = *typr::makeWeakKeyProvider(base, {U'z', U'q'});
         auto chunk = weak->nextChunk();
         CHECK(chunk.has_value());
-        const auto tokens = typr::tokenizeWords(chunk->text);
+        const auto tokens = typr::detail::tokenizeWords(chunk->text);
         CHECK(tokens.size() >= 2);
         CHECK(tokens[0] == "zebra" && tokens[1] == "quiz");
     }
 
-    // 4. Repository key_stats & getBestWpmByMode
+    // 4. Guarded structural mutators & restart()
+    {
+        auto provider = *typr::makeStringProvider("one two");
+        typr::EngineConfig cfg{};
+        cfg.testMode = typr::TestMode::words(2);
+        cfg.contentProvider = provider;
+        auto engine = *typr::Engine::create(std::move(cfg));
+        CHECK(engine.start().has_value());
+        engine.keyPress('o'); // Ready -> Running
+        auto err1 = engine.setTestMode(typr::TestMode::zen());
+        CHECK(!err1.has_value() && err1.error().code == typr::ErrorCode::AlreadyRunning);
+        auto err2 = engine.setModifiers(typr::TextModifiers{true, false, 1});
+        CHECK(!err2.has_value() && err2.error().code == typr::ErrorCode::AlreadyRunning);
+        CHECK(engine.restart().has_value());
+        CHECK(engine.state() == typr::EngineState::Ready);
+        CHECK(engine.setTestMode(typr::TestMode::zen()).has_value());
+    }
+
+    // 5. Repository key_stats & getBestWpmByMode
     {
         std::vector<typr::KeyStat> ks = {
             typr::KeyStat{U'p', 8, 2, 1200.0},

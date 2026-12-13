@@ -15,6 +15,13 @@ function(typr_add_test target_name source_file)
 endfunction()
 
 typr_add_test(typr_test_cpp_core test_cpp_core.cpp)
+target_sources(typr_test_cpp_core PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/typr/utf8.cpp
+    ${PROJECT_SOURCE_DIR}/src/typr/text_pipeline.cpp
+)
+target_include_directories(typr_test_cpp_core PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/typr
+)
 if(TYPR_ENABLE_SQLITE)
     target_compile_definitions(typr_test_cpp_core PRIVATE TYPR_ENABLE_SQLITE=1)
 endif()

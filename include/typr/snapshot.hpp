@@ -90,6 +90,9 @@ struct TYPR_API Word {
         return 0;
     }
 
+    /** @brief Return the display character at @p index encoded as UTF-8. */
+    [[nodiscard]] std::string displayCharUtf8At(size_t index) const;
+
     /** @brief Return @c true if the typed characters exactly match the target word. */
     [[nodiscard]] bool isCorrect() const noexcept {
         if (target.empty()) {
@@ -128,7 +131,7 @@ struct TYPR_API SnapshotView {
     size_t activeWordIndex = 0;                     ///< Zero-based index of the active word.
     size_t activeCharIndex = 0;                     ///< Zero-based caret position inside the active word.
     std::optional<QuoteMeta> quote;                 ///< Quote attribution metadata, if present.
-    SessionStats stats;                             ///< Live session statistics and telemetry.
+    LiveMetrics metrics;                            ///< Zero-allocation live session metrics.
     EngineState state = EngineState::Idle;          ///< Current algebraic lifecycle state.
     FinishReason finishReason = FinishReason::None; ///< Why the session finished (if @c Finished / @c Error).
 };
@@ -143,7 +146,7 @@ struct TYPR_API Snapshot {
     size_t activeWordIndex = 0;                     ///< Zero-based index of the active word.
     size_t activeCharIndex = 0;                     ///< Zero-based caret position inside the active word.
     std::optional<QuoteMeta> quote;                 ///< Quote attribution metadata, if present.
-    SessionStats stats;                             ///< Session statistics and telemetry.
+    LiveMetrics metrics;                            ///< Live session metrics.
     EngineState state = EngineState::Idle;          ///< Current algebraic lifecycle state.
     FinishReason finishReason = FinishReason::None; ///< Why the session finished (if @c Finished / @c Error).
 
@@ -154,7 +157,7 @@ struct TYPR_API Snapshot {
             .activeWordIndex = activeWordIndex,
             .activeCharIndex = activeCharIndex,
             .quote = quote,
-            .stats = stats,
+            .metrics = metrics,
             .state = state,
             .finishReason = finishReason,
         };

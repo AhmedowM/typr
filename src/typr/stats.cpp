@@ -1,9 +1,29 @@
-#include <typr/stats.hpp>
+#include "stats_math.hpp"
+#include "utf8.hpp"
+
+#include <typr/snapshot.hpp>
 
 #include <algorithm>
 #include <cmath>
 
 namespace typr {
+
+std::string KeyStat::utf8() const {
+    std::string out;
+    utf8::appendCodepoint(codepoint, out);
+    return out;
+}
+
+std::string Word::displayCharUtf8At(size_t index) const {
+    std::string out;
+    const char32_t cp = displayCharAt(index);
+    if (cp != 0) {
+        utf8::appendCodepoint(cp, out);
+    }
+    return out;
+}
+
+namespace detail {
 
 double computeConsistency(std::span<const TimelineSample> timeline) noexcept {
     if (timeline.size() < 2) {
@@ -29,14 +49,14 @@ double computeConsistency(std::span<const TimelineSample> timeline) noexcept {
     return std::clamp(100.0 * (1.0 - cv), 0.0, 100.0);
 }
 
-SessionStats computeSessionStats(
+LiveMetrics computeLiveMetrics(
     const CharStats& chars,
     uint32_t correctKeystrokes,
     uint32_t totalKeystrokes,
     std::chrono::milliseconds duration,
-    std::span<const TimelineSample> timeline) {
+    std::span<const TimelineSample> timeline) noexcept {
 
-    SessionStats out{};
+    LiveMetrics out{};
     out.duration = std::max(duration, std::chrono::milliseconds{0});
     out.chars = chars;
     out.correctKeystrokes = correctKeystrokes;
@@ -65,4 +85,5 @@ SessionStats computeSessionStats(
     return out;
 }
 
+} // namespace detail
 } // namespace typr

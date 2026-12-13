@@ -65,9 +65,7 @@ using emscripten::val;
     val keyStats = val::array();
     for (size_t i = 0; i < s.keyStats.size(); ++i) {
         val ks = val::object();
-        std::string keyUtf8;
-        typr::utf8::appendCodepoint(s.keyStats[i].codepoint, keyUtf8);
-        ks.set("key", keyUtf8);
+        ks.set("key", s.keyStats[i].utf8());
         ks.set("codepoint", static_cast<uint32_t>(s.keyStats[i].codepoint));
         ks.set("hits", s.keyStats[i].hits);
         ks.set("misses", s.keyStats[i].misses);
@@ -83,6 +81,13 @@ using emscripten::val;
     val obj = val::object();
     obj.set("ok", res.has_value());
     obj.set("error", res.has_value() ? std::string{} : res.error().message);
+    return obj;
+}
+
+[[nodiscard]] val errorResult(std::string msg) {
+    val obj = val::object();
+    obj.set("ok", false);
+    obj.set("error", std::move(msg));
     return obj;
 }
 
@@ -180,20 +185,24 @@ public:
     [[nodiscard]] std::string initError() const { return m_initError; }
 
     val start() {
-        if (!m_engine) return resultToJs(typr::makeError(typr::ErrorCode::InvalidState, m_initError));
+        if (!m_engine) return errorResult(m_initError);
         return resultToJs(m_engine->start());
     }
     val stop() {
-        if (!m_engine) return resultToJs(typr::makeError(typr::ErrorCode::InvalidState, m_initError));
+        if (!m_engine) return errorResult(m_initError);
         return resultToJs(m_engine->stop());
     }
     val pause() {
-        if (!m_engine) return resultToJs(typr::makeError(typr::ErrorCode::InvalidState, m_initError));
+        if (!m_engine) return errorResult(m_initError);
         return resultToJs(m_engine->pause());
     }
     val resume() {
-        if (!m_engine) return resultToJs(typr::makeError(typr::ErrorCode::InvalidState, m_initError));
+        if (!m_engine) return errorResult(m_initError);
         return resultToJs(m_engine->resume());
+    }
+    val restart() {
+        if (!m_engine) return errorResult(m_initError);
+        return resultToJs(m_engine->restart());
     }
     void reset() { if (m_engine) m_engine->reset(); }
     void tick() { if (m_engine) m_engine->tick(); }
@@ -227,7 +236,7 @@ public:
         obj.set("finishReason", std::string(typr::toString(snap.finishReason)));
         obj.set("activeWordIndex", snap.activeWordIndex);
         obj.set("activeCharIndex", snap.activeCharIndex);
-        obj.set("stats", statsToJs(snap.stats));
+        obj.set("stats", statsToJs(m_engine->stats()));
 
         if (snap.quote.has_value()) {
             val q = val::object();
@@ -269,25 +278,10 @@ private:
     return std::string(typr::Version()());
 }
 
-[[nodiscard]] std::string wasmNormalizeText(const std::string& input) {
-    return typr::normalizeText(input);
-}
-
-[[nodiscard]] val wasmTokenizeWords(const std::string& input) {
-    const auto words = typr::tokenizeWords(input);
-    val arr = val::array();
-    for (size_t i = 0; i < words.size(); ++i) {
-        arr.set(i, words[i]);
-    }
-    return arr;
-}
-
 } // namespace
 
 EMSCRIPTEN_BINDINGS(typr_wasm) {
     emscripten::function("version", &wasmVersion);
-    emscripten::function("normalizeText", &wasmNormalizeText);
-    emscripten::function("tokenizeWords", &wasmTokenizeWords);
 
     emscripten::class_<WasmEngine>("TyprEngine")
         .constructor<emscripten::val>()
@@ -297,6 +291,7 @@ EMSCRIPTEN_BINDINGS(typr_wasm) {
         .function("stop", &WasmEngine::stop)
         .function("pause", &WasmEngine::pause)
         .function("resume", &WasmEngine::resume)
+        .function("restart", &WasmEngine::restart)
         .function("reset", &WasmEngine::reset)
         .function("tick", &WasmEngine::tick)
         .function("keyPress", &WasmEngine::keyPress)

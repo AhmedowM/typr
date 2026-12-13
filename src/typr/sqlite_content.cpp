@@ -1,3 +1,5 @@
+#include "internal_helpers.hpp"
+
 #include <typr/content.hpp>
 
 #include <sqlite3.h>

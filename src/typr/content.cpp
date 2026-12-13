@@ -1,6 +1,8 @@
+#include "internal_helpers.hpp"
+#include "text_pipeline.hpp"
+#include "utf8.hpp"
+
 #include <typr/content.hpp>
-#include <typr/text_pipeline.hpp>
-#include <typr/utf8.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -159,7 +161,7 @@ public:
         if (!res || m_targetKeys.empty()) {
             return res;
         }
-        auto words = tokenizeWords(res->text);
+        auto words = detail::tokenizeWords(res->text);
         if (words.empty()) {
             return res;
         }

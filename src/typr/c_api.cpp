@@ -261,6 +261,7 @@ struct TyprRepository {
 
 struct TyprSnapshot {
     typr::Snapshot snap;
+    typr::SessionStats fullStats;
 };
 
 struct TyprEngine {
@@ -357,6 +358,30 @@ TyprContentProvider* typr_content_from_sqlite(const char* db_path, const TyprCon
         return nullptr;
     }
     auto res = typr::makeSqliteContentProvider(db_path, fromCQuery(query));
+    if (!res) {
+        setLastError(res.error().message);
+        return nullptr;
+    }
+    return new TyprContentProvider{std::move(*res)};
+}
+
+TyprContentProvider* typr_content_weak_keys(
+    TyprContentProvider* base,
+    const uint32_t* target_codepoints,
+    size_t count) {
+    clearLastError();
+    if (!base || !base->ptr) {
+        setLastError("base provider is NULL");
+        return nullptr;
+    }
+    std::vector<char32_t> keys;
+    if (target_codepoints && count > 0) {
+        keys.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            keys.push_back(static_cast<char32_t>(target_codepoints[i]));
+        }
+    }
+    auto res = typr::makeWeakKeyProvider(base->ptr, std::move(keys));
     if (!res) {
         setLastError(res.error().message);
         return nullptr;
@@ -547,6 +572,70 @@ void typr_sessions_free(TyprSessionData* sessions) {
     std::free(sessions);
 }
 
+TyprErrorCode typr_repo_record_key_stats(
+    TyprRepository* repo,
+    const TyprKeyStat* stats,
+    size_t count) {
+    clearLastError();
+    if (!repo || !repo->ptr) return TYPR_ERROR_INVALID_ARGUMENT;
+    if (!stats || count == 0) return TYPR_OK;
+    std::vector<typr::KeyStat> vec;
+    vec.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        vec.push_back(typr::KeyStat{
+            static_cast<char32_t>(stats[i].codepoint),
+            stats[i].hits,
+            stats[i].misses,
+            stats[i].total_latency_ms,
+        });
+    }
+    auto res = repo->ptr->recordKeyStats(vec);
+    if (!res) {
+        setLastError(res.error().message);
+        return toCError(res.error().code);
+    }
+    return TYPR_OK;
+}
+
+TyprKeyStat* typr_repo_get_key_stats(const TyprRepository* repo, size_t* out_count) {
+    clearLastError();
+    if (out_count) *out_count = 0;
+    if (!repo || !repo->ptr) return nullptr;
+    auto res = repo->ptr->getKeyStats();
+    if (!res) {
+        setLastError(res.error().message);
+        return nullptr;
+    }
+    if (out_count) *out_count = res->size();
+    if (res->empty()) return nullptr;
+    auto* arr = static_cast<TyprKeyStat*>(std::malloc(res->size() * sizeof(TyprKeyStat)));
+    if (!arr) {
+        if (out_count) *out_count = 0;
+        setLastError("Out of memory allocating TyprKeyStat array");
+        return nullptr;
+    }
+    for (size_t i = 0; i < res->size(); ++i) {
+        const auto& k = (*res)[i];
+        arr[i] = TyprKeyStat{static_cast<uint32_t>(k.codepoint), k.hits, k.misses, k.totalLatencyMs};
+    }
+    return arr;
+}
+
+TyprErrorCode typr_repo_clear_key_stats(TyprRepository* repo) {
+    clearLastError();
+    if (!repo || !repo->ptr) return TYPR_ERROR_INVALID_ARGUMENT;
+    auto res = repo->ptr->clearKeyStats();
+    if (!res) {
+        setLastError(res.error().message);
+        return toCError(res.error().code);
+    }
+    return TYPR_OK;
+}
+
+void typr_key_stats_free(TyprKeyStat* stats) {
+    std::free(stats);
+}
+
 // ── Engine ───────────────────────────────────────────────────────────────────
 
 TyprEngine* typr_engine_create(const TyprEngineConfig* config) {
@@ -636,6 +725,17 @@ void typr_engine_reset(TyprEngine* engine) {
     if (engine) engine->engine.reset();
 }
 
+TyprErrorCode typr_engine_restart(TyprEngine* engine) {
+    clearLastError();
+    if (!engine) return TYPR_ERROR_INVALID_ARGUMENT;
+    auto res = engine->engine.restart();
+    if (!res) {
+        setLastError(res.error().message);
+        return toCError(res.error().code);
+    }
+    return TYPR_OK;
+}
+
 void typr_engine_tick(TyprEngine* engine) {
     if (engine) engine->engine.tick();
 }
@@ -673,7 +773,11 @@ TyprSessionStats typr_engine_get_stats(const TyprEngine* engine) {
 }
 
 void typr_engine_set_test_mode(TyprEngine* engine, TyprTestMode mode) {
-    if (engine) engine->engine.setTestMode(fromCTestMode(mode));
+    if (engine) {
+        if (auto res = engine->engine.setTestMode(fromCTestMode(mode)); !res) {
+            setLastError(res.error().message);
+        }
+    }
 }
 
 TyprTestMode typr_engine_get_test_mode(const TyprEngine* engine) {
@@ -698,11 +802,13 @@ TyprConfidenceMode typr_engine_get_confidence_mode(const TyprEngine* engine) {
 
 void typr_engine_set_modifiers(TyprEngine* engine, TyprTextModifiers modifiers) {
     if (engine) {
-        engine->engine.setModifiers(typr::TextModifiers{
+        if (auto res = engine->engine.setModifiers(typr::TextModifiers{
             modifiers.punctuation,
             modifiers.numbers,
             modifiers.seed,
-        });
+        }); !res) {
+            setLastError(res.error().message);
+        }
     }
 }
 
@@ -730,7 +836,9 @@ TyprSessionRules typr_engine_get_rules(const TyprEngine* engine) {
 
 void typr_engine_set_content_provider(TyprEngine* engine, TyprContentProvider* provider) {
     if (engine) {
-        engine->engine.setContentProvider(provider ? provider->ptr : nullptr);
+        if (auto res = engine->engine.setContentProvider(provider ? provider->ptr : nullptr); !res) {
+            setLastError(res.error().message);
+        }
     }
 }
 
@@ -803,7 +911,7 @@ void typr_engine_off_event(TyprEngine* engine, uint64_t subscription_id) {
 
 TyprSnapshot* typr_engine_get_snapshot(const TyprEngine* engine) {
     if (!engine) return nullptr;
-    return new TyprSnapshot{engine->engine.snapshot()};
+    return new TyprSnapshot{engine->engine.snapshot(), engine->engine.stats()};
 }
 
 void typr_snapshot_destroy(TyprSnapshot* snapshot) {
@@ -863,7 +971,7 @@ const char* typr_snapshot_quote_author(const TyprSnapshot* snapshot) {
 }
 
 TyprSessionStats typr_snapshot_stats(const TyprSnapshot* snapshot) {
-    return snapshot ? toCStats(snapshot->snap.stats) : TyprSessionStats{};
+    return snapshot ? toCStats(snapshot->fullStats) : TyprSessionStats{};
 }
 
 TyprEngineState typr_snapshot_state(const TyprSnapshot* snapshot) {
@@ -875,22 +983,22 @@ TyprFinishReason typr_snapshot_finish_reason(const TyprSnapshot* snapshot) {
 }
 
 size_t typr_snapshot_timeline_count(const TyprSnapshot* snapshot) {
-    return snapshot ? snapshot->snap.stats.timeline.size() : 0;
+    return snapshot ? snapshot->fullStats.timeline.size() : 0;
 }
 
 TyprTimelineSample typr_snapshot_timeline_at(const TyprSnapshot* snapshot, size_t index) {
-    if (!snapshot || index >= snapshot->snap.stats.timeline.size()) return TyprTimelineSample{};
-    const auto& t = snapshot->snap.stats.timeline[index];
+    if (!snapshot || index >= snapshot->fullStats.timeline.size()) return TyprTimelineSample{};
+    const auto& t = snapshot->fullStats.timeline[index];
     return TyprTimelineSample{t.second, t.wpm, t.rawWpm, t.errors};
 }
 
 size_t typr_snapshot_key_stat_count(const TyprSnapshot* snapshot) {
-    return snapshot ? snapshot->snap.stats.keyStats.size() : 0;
+    return snapshot ? snapshot->fullStats.keyStats.size() : 0;
 }
 
 TyprKeyStat typr_snapshot_key_stat_at(const TyprSnapshot* snapshot, size_t index) {
-    if (!snapshot || index >= snapshot->snap.stats.keyStats.size()) return TyprKeyStat{};
-    const auto& k = snapshot->snap.stats.keyStats[index];
+    if (!snapshot || index >= snapshot->fullStats.keyStats.size()) return TyprKeyStat{};
+    const auto& k = snapshot->fullStats.keyStats[index];
     return TyprKeyStat{static_cast<uint32_t>(k.codepoint), k.hits, k.misses, k.totalLatencyMs};
 }
 

@@ -1,5 +1,9 @@
+#include "internal_helpers.hpp"
+#include "stats_math.hpp"
+#include "text_pipeline.hpp"
+#include "utf8.hpp"
+
 #include <typr/engine.hpp>
-#include <typr/utf8.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -13,6 +17,7 @@
 namespace typr {
 
 namespace detail {
+std::shared_ptr<IClock> makeSteadyClock();
 
 struct EventBus {
     struct Entry {
@@ -180,7 +185,7 @@ std::string TestMode::label() const {
 struct Engine::Impl {
     EngineConfig config;
     std::shared_ptr<detail::EventBus> bus = std::make_shared<detail::EventBus>();
-    WordGenerator generator;
+    detail::WordGenerator generator;
 
     EngineState state = EngineState::Idle;
     FinishReason finishReason = FinishReason::None;
@@ -212,7 +217,7 @@ struct Engine::Impl {
     explicit Impl(EngineConfig cfg)
         : config(std::move(cfg)), generator(config.modifiers) {
         if (!config.clock) {
-            config.clock = std::make_shared<SteadyClock>();
+            config.clock = detail::makeSteadyClock();
         }
     }
 
@@ -303,16 +308,28 @@ struct Engine::Impl {
         return out;
     }
 
-    [[nodiscard]] SessionStats buildStats() const {
-        const auto dur = elapsedDuration();
-        const CharStats chars = computeCharStats();
-        SessionStats s = computeSessionStats(
-            chars,
+    [[nodiscard]] LiveMetrics buildLiveMetrics() const noexcept {
+        return detail::computeLiveMetrics(
+            computeCharStats(),
             correctKeystrokes,
             totalKeystrokes,
-            dur,
+            elapsedDuration(),
             timeline);
+    }
+
+    [[nodiscard]] SessionStats buildStats() const {
+        const LiveMetrics live = buildLiveMetrics();
+        SessionStats s{};
         s.timestamp = currentUtcTimestamp();
+        s.duration = live.duration;
+        s.chars = live.chars;
+        s.correctKeystrokes = live.correctKeystrokes;
+        s.incorrectKeystrokes = live.incorrectKeystrokes;
+        s.totalKeystrokes = live.totalKeystrokes;
+        s.accuracy = live.accuracy;
+        s.wpm = live.wpm;
+        s.wpmRaw = live.wpmRaw;
+        s.consistency = live.consistency;
         s.timeline = timeline;
         s.keyStats = buildKeyStatsVector();
         return s;
@@ -371,7 +388,7 @@ struct Engine::Impl {
             return std::unexpected(chunkRes.error());
         }
 
-        auto rawWords = tokenizeWords(chunkRes->text, config.normalizer);
+        auto rawWords = detail::tokenizeWords(chunkRes->text, config.normalizer);
         if (rawWords.empty()) {
             return makeError(ErrorCode::EmptyContent, "Content provider returned empty normalized text");
         }
@@ -657,6 +674,11 @@ void Engine::reset() {
     d.resetSessionData();
     d.state = EngineState::Idle;
     d.finishReason = FinishReason::None;
+}
+
+Result<void> Engine::restart() {
+    reset();
+    return start();
 }
 
 void Engine::tick() {
@@ -954,7 +976,7 @@ SnapshotView Engine::snapshotView() const {
         .activeWordIndex = d.activeWordIndex,
         .activeCharIndex = d.activeCharIndex,
         .quote = d.quote,
-        .stats = d.buildStats(),
+        .metrics = d.buildLiveMetrics(),
         .state = d.state,
         .finishReason = d.finishReason,
     };
@@ -967,7 +989,7 @@ Snapshot Engine::snapshot() const {
         .activeWordIndex = d.activeWordIndex,
         .activeCharIndex = d.activeCharIndex,
         .quote = d.quote,
-        .stats = d.buildStats(),
+        .metrics = d.buildLiveMetrics(),
         .state = d.state,
         .finishReason = d.finishReason,
     };
@@ -977,8 +999,19 @@ const TestMode& Engine::testMode() const noexcept {
     return m_impl->config.testMode;
 }
 
-void Engine::setTestMode(TestMode mode) noexcept {
-    m_impl->config.testMode = mode;
+Result<void> Engine::setTestMode(TestMode mode) noexcept {
+    auto& d = *m_impl;
+    if (d.state == EngineState::Running || d.state == EngineState::Paused) {
+        return makeError(ErrorCode::AlreadyRunning, "Cannot change testMode while session is active");
+    }
+    if (mode.kind == TestModeKind::Time && mode.duration.count() <= 0) {
+        return makeError(ErrorCode::InvalidArgument, "Time mode requires a positive duration");
+    }
+    if (mode.kind == TestModeKind::Words && mode.wordCount == 0) {
+        return makeError(ErrorCode::InvalidArgument, "Words mode requires a positive wordCount");
+    }
+    d.config.testMode = mode;
+    return {};
 }
 
 StopOnError Engine::stopOnError() const noexcept {
@@ -1001,8 +1034,13 @@ const TextModifiers& Engine::modifiers() const noexcept {
     return m_impl->config.modifiers;
 }
 
-void Engine::setModifiers(TextModifiers modifiers) noexcept {
-    m_impl->config.modifiers = modifiers;
+Result<void> Engine::setModifiers(TextModifiers modifiers) noexcept {
+    auto& d = *m_impl;
+    if (d.state == EngineState::Running || d.state == EngineState::Paused) {
+        return makeError(ErrorCode::AlreadyRunning, "Cannot change modifiers while session is active");
+    }
+    d.config.modifiers = modifiers;
+    return {};
 }
 
 const SessionRules& Engine::rules() const noexcept {
@@ -1013,8 +1051,13 @@ void Engine::setRules(SessionRules rules) noexcept {
     m_impl->config.rules = rules;
 }
 
-void Engine::setContentProvider(std::shared_ptr<IContentProvider> provider) {
-    m_impl->config.contentProvider = std::move(provider);
+Result<void> Engine::setContentProvider(std::shared_ptr<IContentProvider> provider) {
+    auto& d = *m_impl;
+    if (d.state == EngineState::Running || d.state == EngineState::Paused) {
+        return makeError(ErrorCode::AlreadyRunning, "Cannot change contentProvider while session is active");
+    }
+    d.config.contentProvider = std::move(provider);
+    return {};
 }
 
 void Engine::setAutoSave(std::shared_ptr<IRepository> repo, bool enabled) {

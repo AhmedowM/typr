@@ -68,7 +68,7 @@ SessionStats EngineBridge::stats() const {
 
 void EngineBridge::setContentProvider(std::shared_ptr<IContentProvider> provider) {
     if (m_engine) {
-        m_engine->setContentProvider(std::move(provider));
+        [[maybe_unused]] auto res = m_engine->setContentProvider(std::move(provider));
     }
 }
 

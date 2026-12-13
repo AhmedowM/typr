@@ -7,12 +7,10 @@ const { default: createTyprModule } = await import(pathToFileURL(wasmModulePath)
 
 const typr = await createTyprModule();
 
-// 1. Version & text pipeline
+// 1. Version
 const ver = typr.version();
 console.log("WASM libtypr version:", ver);
 assert.ok(ver.length > 0);
-assert.equal(typr.normalizeText("  \u201CHello\u201D \u2014 world\u2026 "), "\"Hello\" - world...");
-assert.deepEqual(typr.tokenizeWords("one   two\tthree"), ["one", "two", "three"]);
 
 // 2. Quote mode with metadata, extra char, backspace, and auto-completion
 const engine = new typr.TyprEngine({

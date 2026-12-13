@@ -28,7 +28,7 @@ std::shared_ptr<IContentProvider> ContentSource::makeProvider(
     const std::filesystem::path& filePath,
     const ContentFilter& filter) {
 
-    Result<std::shared_ptr<IContentProvider>> res = makeError(ErrorCode::InvalidArgument);
+    Result<std::shared_ptr<IContentProvider>> res = std::unexpected(Error{ErrorCode::InvalidArgument});
 
     switch (type) {
         case ContentType::Sentences: {

@@ -80,9 +80,7 @@ struct WrappedLine {
     chars.reserve(dispLen + 2);
 
     for (size_t ci = 0; ci < dispLen; ++ci) {
-        std::string glyph;
-        utf8::appendCodepoint(word.displayCharAt(ci), glyph);
-        Element ch = text(glyph);
+        Element ch = text(word.displayCharUtf8At(ci));
 
         if (isActive && ci == activeCharIndex) {
             if (caretStyle == CaretStyle::Underline) {
@@ -174,8 +172,8 @@ ftxui::Component TypingScreen(EngineBridge& engine, std::shared_ptr<TypingScreen
             liveRight = "paused";
         } else if (isRunning) {
             if (showLive) {
-                liveRight = std::to_string(static_cast<int>(snap.stats.wpm)) + " wpm · " +
-                            std::to_string(static_cast<int>(snap.stats.accuracy)) + "%";
+                liveRight = std::to_string(static_cast<int>(snap.metrics.wpm)) + " wpm · " +
+                            std::to_string(static_cast<int>(snap.metrics.accuracy)) + "%";
             }
         } else {
             liveRight = "start typing to begin";

@@ -39,9 +39,7 @@ namespace {
     const size_t take = std::min<size_t>(3, withMisses.size());
     for (size_t i = 0; i < take; ++i) {
         if (i > 0) out += "  ";
-        std::string glyph;
-        utf8::appendCodepoint(withMisses[i].codepoint, glyph);
-        out += glyph + "(" + std::to_string(static_cast<int>(withMisses[i].accuracy())) + "%)";
+        out += withMisses[i].utf8() + "(" + std::to_string(static_cast<int>(withMisses[i].accuracy())) + "%)";
     }
     return out;
 }
@@ -67,7 +65,7 @@ ftxui::Component ResultsScreen(
         const auto& th = activeTheme();
         const LayoutTier tier = detectLayoutTier();
         const auto snap = enginePtr->engine().snapshotView();
-        const auto& stats = snap.stats;
+        const auto stats = enginePtr->engine().stats();
         const auto& tm = enginePtr->engine().testMode();
         const bool failed = (snap.finishReason == FinishReason::Failed);
 

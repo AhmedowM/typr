@@ -83,10 +83,10 @@ std::vector<char32_t> AppController::extractWeakKeys() const {
 
 void AppController::applySettingsToEngine() {
     auto& e = m_engine.engine();
-    e.setTestMode(m_settings->testMode);
+    [[maybe_unused]] auto r1 = e.setTestMode(m_settings->testMode);
     e.setStopOnError(m_settings->stopOnError);
     e.setConfidenceMode(m_settings->confidenceMode);
-    e.setModifiers(m_settings->modifiers);
+    [[maybe_unused]] auto r2 = e.setModifiers(m_settings->modifiers);
     e.setRules(m_settings->rules);
     e.setAutoSave(m_storage->repoPtr(), m_settings->autoSave);
     ui::setThemeIndex(m_settings->themeIndex);
@@ -142,8 +142,8 @@ void AppController::applyProviderSelection() {
 }
 
 void AppController::restartSession() {
-    applySettingsToEngine();
     m_engine.reset();
+    applySettingsToEngine();
     applyProviderSelection();
     m_engine.start();
     m_engineActive.store(false, std::memory_order_release);
