@@ -1,9 +1,9 @@
 include(FetchContent)
 
-# ---- SQLite3 (amalgamation, compiled statically with PIC for private embedding in libtypr) ----
+# ---- SQLite3 (optional, stripped & hardened, compiled statically with PIC for libtypr) ----
 set(TYPR_SQLITE_VERSION "v3.53.3" CACHE STRING "SQLite version string for display")
 
-if(NOT TARGET sqlite3)
+if(TYPR_ENABLE_SQLITE AND NOT TARGET sqlite3)
     FetchContent_Declare(
         sqlite3
         URL https://sqlite.org/2026/sqlite-amalgamation-3530300.zip
@@ -15,6 +15,19 @@ if(NOT TARGET sqlite3)
     set_target_properties(sqlite3 PROPERTIES
         POSITION_INDEPENDENT_CODE ON
         C_VISIBILITY_PRESET hidden
+    )
+    target_compile_definitions(sqlite3 PRIVATE
+        SQLITE_DQS=0
+        SQLITE_DEFAULT_MEMSTATUS=0
+        SQLITE_OMIT_LOAD_EXTENSION
+        SQLITE_OMIT_DEPRECATED
+        SQLITE_OMIT_JSON
+        SQLITE_OMIT_UTF16
+        SQLITE_OMIT_FTS3
+        SQLITE_OMIT_FTS5
+        SQLITE_OMIT_RTREE
+        SQLITE_OMIT_SHARED_CACHE
+        SQLITE_OMIT_PROGRESS_CALLBACK
     )
     target_include_directories(sqlite3 PUBLIC
         $<BUILD_INTERFACE:${sqlite3_SOURCE_DIR}>

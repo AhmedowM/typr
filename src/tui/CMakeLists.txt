@@ -73,7 +73,7 @@ target_include_directories(typr_tui PRIVATE
 
 target_link_libraries(typr_tui PRIVATE
     ftxui::component
-    typr::typrpp
+    typr::typr
 )
 
 if(WIN32)

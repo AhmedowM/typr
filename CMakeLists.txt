@@ -15,7 +15,6 @@ else()
     set(TYPR_INIT_VERSION "0.1.0")
 endif()
 
-# Full descriptive version (e.g. v0.6.2-3-gabcdef) for UI display
 execute_process(
     COMMAND git describe --tags --always --dirty
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -27,7 +26,7 @@ if(NOT TYPR_GIT_DESCRIBE)
     set(TYPR_GIT_DESCRIBE "v${TYPR_INIT_VERSION}")
 endif()
 
-# Must be set before project() for CMake 3.25+ CXX compiler detection
+# Must be set before project() for CMake 3.25+ compiler detection
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 23 CACHE STRING "")
@@ -43,16 +42,17 @@ message(STATUS "typr version: ${PROJECT_VERSION} (${TYPR_GIT_DESCRIBE})")
 
 # ---- Build Options ----
 option(BUILD_SHARED_LIBS "Build libtypr as a shared library" ON)
-option(TYPR_BUILD_CPP "Build typrpp C++23 bindings" ON)
+option(TYPR_ENABLE_SQLITE "Build stripped SQLite3 content and repository backends" ON)
+option(TYPR_NO_EXCEPTIONS "Build libtypr with -fno-exceptions -fno-rtti" OFF)
 option(TYPR_BUILD_TUI "Build typr TUI executable" ON)
-option(TYPR_BUILD_TESTS "Build unit tests" ${PROJECT_IS_TOP_LEVEL})
-option(TYPR_BUILD_EXAMPLES "Build C/C++ examples" OFF)
+option(TYPR_BUILD_TESTS "Build C++23 and C ABI unit tests" ${PROJECT_IS_TOP_LEVEL})
+option(TYPR_BUILD_EXAMPLES "Build example programs" OFF)
 option(TYPR_BUILD_DOCS "Build Doxygen HTML documentation" OFF)
 option(TYPR_DOWNLOAD_CONTENT_DB "Download content databases for TUI" ON)
 
-if(TYPR_BUILD_TUI AND NOT TYPR_BUILD_CPP)
-    message(STATUS "TYPR_BUILD_TUI requires TYPR_BUILD_CPP; enabling TYPR_BUILD_CPP")
-    set(TYPR_BUILD_CPP ON CACHE BOOL "Build typrpp C++23 bindings" FORCE)
+if(TYPR_BUILD_TUI AND NOT TYPR_ENABLE_SQLITE)
+    message(STATUS "TYPR_BUILD_TUI requires TYPR_ENABLE_SQLITE; enabling TYPR_ENABLE_SQLITE")
+    set(TYPR_ENABLE_SQLITE ON CACHE BOOL "Build stripped SQLite3 content and repository backends" FORCE)
 endif()
 
 # ---- Unified Output Directories & RPATH ----
@@ -73,10 +73,6 @@ include(Dependencies)
 # ---- Components ----
 add_subdirectory(src/typr)
 
-if(TYPR_BUILD_CPP)
-    add_subdirectory(src/typrpp)
-endif()
-
 if(TYPR_BUILD_TUI)
     add_subdirectory(src/tui)
 endif()
@@ -84,10 +80,7 @@ endif()
 # ---- Tests ----
 if(TYPR_BUILD_TESTS)
     enable_testing()
-    add_subdirectory(tests/typr)
-    if(TYPR_BUILD_CPP)
-        add_subdirectory(tests/typrpp)
-    endif()
+    add_subdirectory(tests)
 endif()
 
 # ---- Examples ----
@@ -112,7 +105,7 @@ if(TYPR_BUILD_DOCS)
 endif()
 
 # ---- Installation & CMake Package Config ----
-if(NOT BUILD_SHARED_LIBS)
+if(TYPR_ENABLE_SQLITE AND NOT BUILD_SHARED_LIBS)
     install(TARGETS sqlite3
         EXPORT typrTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -150,7 +143,7 @@ install(FILES
 # ---- Packaging (CPack) ----
 set(CPACK_PACKAGE_NAME "typr")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Typing practice engine (C/C++) and terminal UI")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "C++23 typing engine with C ABI and terminal UI")
 set(CPACK_PACKAGE_VENDOR "typr")
 string(TOLOWER "${CMAKE_SYSTEM_NAME}" CPACK_SYSTEM_NAME)
 set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CPACK_SYSTEM_NAME}")
