@@ -1,0 +1,7 @@
+.cache
+.vscode
+build*
+Testing
+
+plan.md
+roadmap.md
