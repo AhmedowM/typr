@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-14
+
+### Changed
+- **Glaze JSON & JSONL Persistence (SQLite3 Removed)**:
+  - Replaced SQLite3 amalgamation (`TYPR_ENABLE_SQLITE`, `TYPR_DOWNLOAD_CONTENT_DB`, `sqlite_content.cpp`, `sqlite_repository.cpp`) with **Glaze `v5.0.2`** (`EXCLUDE_FROM_ALL`, zero backward-compatibility shims).
+  - Replaced `makeSqliteContentProvider` / `openSqliteRepository` with `makeJsonContentProvider`, `makeJsonStringContentProvider`, and `openJsonRepository` (`sessions.jsonl` append-only log + atomic `stats.json`), plus C ABI equivalents (`typr_content_from_json`, `typr_content_from_json_string`, `typr_repo_open_json`).
+  - Bundled curated JSON content packs (`assets/content/words_en.json`, `assets/content/quotes_en.json`) while keeping `makeFileProvider` support for `.txt` files; removed runtime `.db` downloads from `typr_tui`.
+  - Added `jsonContent`, `contentMode`, `contentLimit`, and `repoDir` support to Emscripten WASM bindings (`typr.wasm` reduced to ~322 KB).
+
+### Added
+- **Multi-Arch Release Matrix & Dry-Run Workflow**:
+  - Added `.github/workflows/release-build.yml` and `.github/workflows/release-test.yml` (`workflow_dispatch` dry-run) covering `linux-x64` / `linux-arm64` (`.tar.gz`, `.deb`, `.rpm`), `macos-universal2` (`.tar.gz`), `windows-x64` / `windows-arm64` (`.zip`), `wasm32` (`typr-0.9.0-wasm32.zip`), and `lite-no-exceptions`.
+  - Normalized `TYPR_PACKAGE_ARCH` in CPack so cross-compiled Windows ARM64 and macOS Universal2 packages are named distinctly.
+
 ## [0.8.0] - 2026-12-13
 
 ### Added
