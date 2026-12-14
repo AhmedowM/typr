@@ -32,11 +32,11 @@ struct ContentSource {
     /// Returns a built-in fallback word provider.
     static std::shared_ptr<IContentProvider> makeProvider();
 
-    /// DB-, file-, or weak-key-backed provider with bounded chunk sizes for instant rendering.
+    /// JSON-, file-, or weak-key-backed provider with bounded chunk sizes for instant rendering.
     static std::shared_ptr<IContentProvider> makeProvider(
         ContentType type,
-        const std::filesystem::path& sentencesDb,
-        const std::filesystem::path& wordsDb,
+        const std::filesystem::path& quotesJson,
+        const std::filesystem::path& wordsJson,
         const std::filesystem::path& filePath = {},
         const ContentFilter& filter = {});
 

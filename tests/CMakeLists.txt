@@ -22,13 +22,10 @@ target_sources(typr_test_cpp_core PRIVATE
 target_include_directories(typr_test_cpp_core PRIVATE
     ${PROJECT_SOURCE_DIR}/src/typr
 )
-if(TYPR_ENABLE_SQLITE)
-    target_compile_definitions(typr_test_cpp_core PRIVATE TYPR_ENABLE_SQLITE=1)
-endif()
 
 typr_add_test(typr_test_c_api test_c_api.c)
 
-if(TYPR_ENABLE_SQLITE)
-    typr_add_test(typr_test_sqlite test_sqlite.cpp)
-    target_link_libraries(typr_test_sqlite PRIVATE sqlite3)
-endif()
+typr_add_test(typr_test_json test_json.cpp)
+target_compile_definitions(typr_test_json PRIVATE
+    TYPR_ASSETS_CONTENT_DIR="${PROJECT_SOURCE_DIR}/assets/content"
+)

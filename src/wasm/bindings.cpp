@@ -149,28 +149,45 @@ public:
         }
 
         if (cfg.testMode.kind != typr::TestModeKind::Zen) {
-            std::string text = "the quick brown fox jumps over the lazy dog";
-            if (options.hasOwnProperty("text") && options["text"].isString()) {
-                text = options["text"].as<std::string>();
-            }
-            std::optional<typr::QuoteMeta> meta;
-            std::string qSrc, qAuthor;
-            if (options.hasOwnProperty("quoteSource") && options["quoteSource"].isString()) {
-                qSrc = options["quoteSource"].as<std::string>();
-            }
-            if (options.hasOwnProperty("quoteAuthor") && options["quoteAuthor"].isString()) {
-                qAuthor = options["quoteAuthor"].as<std::string>();
-            }
-            if (!qSrc.empty() || !qAuthor.empty()) {
-                meta = typr::QuoteMeta{std::move(qSrc), std::move(qAuthor)};
-            }
-            if (auto prov = typr::makeStringProvider(std::move(text), std::move(meta))) {
-                cfg.contentProvider = std::move(*prov);
+            if (options.hasOwnProperty("jsonContent") && options["jsonContent"].isString()) {
+                typr::ContentQuery q{};
+                q.mode = typr::ContentMode::RandomWords;
+                if (options.hasOwnProperty("contentMode") && options["contentMode"].isString()) {
+                    if (auto parsed = typr::contentModeFromString(options["contentMode"].as<std::string>())) {
+                        q.mode = *parsed;
+                    }
+                }
+                if (options.hasOwnProperty("contentLimit") && options["contentLimit"].isNumber()) {
+                    q.limit = options["contentLimit"].as<size_t>();
+                }
+                if (auto prov = typr::makeJsonStringContentProvider(
+                        options["jsonContent"].as<std::string>(), std::move(q))) {
+                    cfg.contentProvider = std::move(*prov);
+                }
+            } else {
+                std::string text = "the quick brown fox jumps over the lazy dog";
+                if (options.hasOwnProperty("text") && options["text"].isString()) {
+                    text = options["text"].as<std::string>();
+                }
+                std::optional<typr::QuoteMeta> meta;
+                std::string qSrc, qAuthor;
+                if (options.hasOwnProperty("quoteSource") && options["quoteSource"].isString()) {
+                    qSrc = options["quoteSource"].as<std::string>();
+                }
+                if (options.hasOwnProperty("quoteAuthor") && options["quoteAuthor"].isString()) {
+                    qAuthor = options["quoteAuthor"].as<std::string>();
+                }
+                if (!qSrc.empty() || !qAuthor.empty()) {
+                    meta = typr::QuoteMeta{std::move(qSrc), std::move(qAuthor)};
+                }
+                if (auto prov = typr::makeStringProvider(std::move(text), std::move(meta))) {
+                    cfg.contentProvider = std::move(*prov);
+                }
             }
         }
 
-        if (options.hasOwnProperty("sqlitePath") && options["sqlitePath"].isString()) {
-            if (auto repoRes = typr::openSqliteRepository(options["sqlitePath"].as<std::string>())) {
+        if (options.hasOwnProperty("repoDir") && options["repoDir"].isString()) {
+            if (auto repoRes = typr::openJsonRepository(options["repoDir"].as<std::string>())) {
                 m_repo = std::move(*repoRes);
             }
         }

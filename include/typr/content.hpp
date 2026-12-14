@@ -1,6 +1,6 @@
 /**
  * @file content.hpp
- * @brief Content provider port (@ref IContentProvider) and built-in string, file, and SQLite backends.
+ * @brief Content provider port (@ref IContentProvider) and built-in string, file, and JSON backends.
  */
 #pragma once
 
@@ -68,7 +68,7 @@ TYPR_MSVC_WARNING_POP
  * @brief Abstract content source port consumed by @ref Engine.
  *
  * Callers targeting WASM, embedded, or custom data sources can implement this
- * interface directly without depending on SQLite or filesystem I/O.
+ * interface directly without depending on filesystem I/O.
  */
 class TYPR_API IContentProvider {
 public:
@@ -112,14 +112,23 @@ public:
     ContentQuery query = ContentQuery{ContentMode::Sentences, 300, std::nullopt, 0, 0});
 
 /**
- * @brief Create a SQLite-backed content provider (requires @c TYPR_ENABLE_SQLITE=ON).
- * @param dbPath Path to @c sentences.db or @c words.db.
- * @param query  Query mode, limit, difficulty, and word-length filters.
- * @return Shared pointer to the provider, @ref ErrorCode::Unsupported if SQLite is disabled,
- *         or @ref ErrorCode::InvalidArgument if @p dbPath is empty.
+ * @brief Create a JSON file-backed content provider (supports words packs and quotes packs).
+ * @param jsonPath Path to a UTF-8 JSON content file (e.g. @c words_en.json or @c quotes_en.json).
+ * @param query    Query mode, limit, difficulty, and word-length filters.
+ * @return Shared pointer to the provider, or @ref ErrorCode::InvalidArgument if @p jsonPath is empty.
  */
-[[nodiscard]] TYPR_API Result<std::shared_ptr<IContentProvider>> makeSqliteContentProvider(
-    std::string dbPath,
+[[nodiscard]] TYPR_API Result<std::shared_ptr<IContentProvider>> makeJsonContentProvider(
+    std::string jsonPath,
+    ContentQuery query = {});
+
+/**
+ * @brief Create an in-memory JSON content provider from a UTF-8 JSON payload.
+ * @param jsonText UTF-8 JSON content string (words pack or quotes pack).
+ * @param query    Query mode, limit, difficulty, and word-length filters.
+ * @return Shared pointer to the provider, or @ref ErrorCode::InvalidArgument / @ref ErrorCode::ContentFailed on parse failure.
+ */
+[[nodiscard]] TYPR_API Result<std::shared_ptr<IContentProvider>> makeJsonStringContentProvider(
+    std::string jsonText,
     ContentQuery query = {});
 
 /**

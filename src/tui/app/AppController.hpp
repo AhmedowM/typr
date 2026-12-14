@@ -43,7 +43,6 @@ public:
 private:
     void navigateTo(ScreenType screen);
     void tickLoop();
-    void startDownloadIfNeeded(const ContentPaths& paths);
     void applySettingsToEngine();
     void applyProviderSelection();
     void saveSettings();
@@ -77,9 +76,6 @@ private:
     std::atomic<bool> m_tickRunning{true};
     std::atomic<bool> m_engineActive{false};
     std::atomic<bool> m_tickPending{false};
-
-    std::thread m_downloadThread;
-    std::atomic<bool> m_downloadRunning{false};
 };
 
 } // namespace typr

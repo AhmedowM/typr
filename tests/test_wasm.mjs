@@ -67,4 +67,19 @@ assert.equal(zen.stop().ok, true);
 assert.equal(zen.finishReason(), "stopped");
 zen.delete();
 
+// 5. Glaze JSON content pack string
+const jsonPack = new typr.TyprEngine({
+  mode: "words",
+  wordCount: 2,
+  contentMode: "common_words",
+  contentLimit: 2,
+  jsonContent: JSON.stringify({ language: "en", words: ["alpha", "beta", "gamma"] }),
+});
+assert.equal(jsonPack.start().ok, true);
+const jsonSnap = jsonPack.snapshot();
+assert.equal(jsonSnap.words.length, 2);
+assert.equal(jsonSnap.words[0].target, "alpha");
+assert.equal(jsonSnap.words[1].target, "beta");
+jsonPack.delete();
+
 console.log("typr_test_wasm: ALL PASSED");

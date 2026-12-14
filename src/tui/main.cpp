@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
     }
 
     typr::Paths::ensureDataDir();
-    typr::Storage storage(typr::Paths::sessionsDb());
+    typr::Storage storage(typr::Paths::historyDir());
 
     auto screen = ftxui::ScreenInteractive::Fullscreen();
 

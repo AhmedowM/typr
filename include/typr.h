@@ -198,7 +198,7 @@ typedef struct TyprTextModifiers {
     uint64_t seed;    ///< Deterministic PRNG seed (0 = random).
 } TyprTextModifiers;
 
-/** @brief Query filters for file and SQLite content providers. */
+/** @brief Query filters for file and JSON content providers. */
 typedef struct TyprContentQuery {
     TyprContentMode mode;   ///< Selection mode.
     size_t limit;           ///< Maximum rows/words per chunk (0 = default 300).
@@ -260,7 +260,8 @@ TYPR_API const char* typr_last_error(void);
 TYPR_API TyprContentProvider* typr_content_from_string(const char* text);
 TYPR_API TyprContentProvider* typr_content_from_quote(const char* text, const char* source, const char* author);
 TYPR_API TyprContentProvider* typr_content_from_file(const char* filepath, const TyprContentQuery* query);
-TYPR_API TyprContentProvider* typr_content_from_sqlite(const char* db_path, const TyprContentQuery* query);
+TYPR_API TyprContentProvider* typr_content_from_json(const char* json_path, const TyprContentQuery* query);
+TYPR_API TyprContentProvider* typr_content_from_json_string(const char* json_text, const TyprContentQuery* query);
 TYPR_API TyprContentProvider* typr_content_weak_keys(
     TyprContentProvider* base,
     const uint32_t* target_codepoints,
@@ -273,7 +274,7 @@ TYPR_API void typr_content_set_log_callback(TyprContentProvider* provider, TyprL
 /* ── Repository ─────────────────────────────────────────────────────────────── */
 
 TYPR_API TyprRepository* typr_repo_create_memory(void);
-TYPR_API TyprRepository* typr_repo_open_sqlite(const char* db_path);
+TYPR_API TyprRepository* typr_repo_open_json(const char* dir_path);
 TYPR_API void typr_repo_destroy(TyprRepository* repo);
 TYPR_API void typr_repo_set_log_callback(TyprRepository* repo, TyprLogCallback cb, void* user_data);
 

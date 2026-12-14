@@ -3,7 +3,7 @@
 namespace typr {
 
 Storage::Storage(std::filesystem::path dbPath) {
-    auto res = openSqliteRepository(dbPath.string());
+    auto res = openJsonRepository(dbPath.string());
     if (res) {
         m_repo = std::move(*res);
     } else {

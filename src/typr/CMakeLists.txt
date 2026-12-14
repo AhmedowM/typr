@@ -19,17 +19,12 @@ set(TYPR_SOURCES
     stats.cpp
     text_pipeline.cpp
     content.cpp
+    json_content.cpp
     repository.cpp
+    json_repository.cpp
     engine.cpp
     c_api.cpp
 )
-
-if(TYPR_ENABLE_SQLITE)
-    list(APPEND TYPR_SOURCES
-        sqlite_content.cpp
-        sqlite_repository.cpp
-    )
-endif()
 
 add_library(typr ${TYPR_SOURCES})
 add_library(typr::typr ALIAS typr)
@@ -54,10 +49,7 @@ else()
     target_compile_definitions(typr PUBLIC TYPR_STATIC)
 endif()
 
-if(TYPR_ENABLE_SQLITE)
-    target_compile_definitions(typr PRIVATE TYPR_ENABLE_SQLITE=1)
-    target_link_libraries(typr PRIVATE sqlite3)
-endif()
+target_link_libraries(typr PRIVATE $<BUILD_INTERFACE:glaze::glaze>)
 
 target_include_directories(typr
     PUBLIC

@@ -34,36 +34,6 @@ constexpr std::array<ContentType, 5> kContentCycle = {
 };
 } // namespace
 
-void AppController::startDownloadIfNeeded(const ContentPaths& paths) {
-    if (m_downloadRunning.load()) return;
-
-    auto sentencesUrl = ContentLocator::downloadUrlSentences();
-    auto wordsUrl = ContentLocator::downloadUrlWords();
-    auto sDest = paths.sentencesDb;
-    auto wDest = paths.wordsDb;
-
-    m_downloadRunning = true;
-    if (m_downloadThread.joinable()) {
-        m_downloadThread.join();
-    }
-    m_downloadThread = std::thread([this, sentencesUrl, wordsUrl, sDest, wDest] {
-        const bool sOk = ContentLocator::download(sentencesUrl, sDest);
-        const bool wOk = ContentLocator::download(wordsUrl, wDest);
-        if (sOk && wOk) {
-            m_screen.Post([this, sDest, wDest] {
-                m_contentPaths.found = true;
-                m_contentPaths.sentencesDb = sDest;
-                m_contentPaths.wordsDb = wDest;
-                applyProviderSelection();
-                if (m_engine.engine().state() != EngineState::Running) {
-                    restartSession();
-                }
-            });
-        }
-        m_downloadRunning = false;
-    });
-}
-
 std::vector<char32_t> AppController::extractWeakKeys() const {
     std::vector<char32_t> keys;
     auto ksRes = m_storage->repo().getKeyStats();
@@ -127,8 +97,8 @@ void AppController::applyProviderSelection() {
     if (effectiveType == ContentType::File && !m_settings->customFilePath.empty()) {
         m_engine.setContentProvider(ContentSource::makeProvider(
             ContentType::File,
-            m_contentPaths.sentencesDb,
-            m_contentPaths.wordsDb,
+            m_contentPaths.quotesJson,
+            m_contentPaths.wordsJson,
             m_settings->customFilePath,
             filter));
         return;
@@ -141,8 +111,8 @@ void AppController::applyProviderSelection() {
 
     m_engine.setContentProvider(ContentSource::makeProvider(
         effectiveType,
-        m_contentPaths.sentencesDb,
-        m_contentPaths.wordsDb,
+        m_contentPaths.quotesJson,
+        m_contentPaths.wordsJson,
         m_settings->customFilePath,
         filter));
 }
@@ -366,12 +336,7 @@ AppController::AppController(
         return false;
     });
 
-    if (m_contentPaths.found) {
-        restartSession();
-    } else {
-        restartSession();
-        startDownloadIfNeeded(m_contentPaths);
-    }
+    restartSession();
 
     m_tickThread = std::thread([this] { tickLoop(); });
 }
@@ -380,10 +345,6 @@ AppController::~AppController() {
     m_tickRunning.store(false, std::memory_order_release);
     if (m_tickThread.joinable()) {
         m_tickThread.join();
-    }
-    m_downloadRunning.store(false, std::memory_order_release);
-    if (m_downloadThread.joinable()) {
-        m_downloadThread.join();
     }
 }
 

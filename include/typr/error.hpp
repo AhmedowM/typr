@@ -28,7 +28,7 @@ enum class ErrorCode {
     StorageFailed,   ///< Repository persistence or query failure.
     FileError,       ///< Filesystem open/read/write failure.
     NotFound,        ///< Requested entity (e.g. session ID) does not exist.
-    Unsupported,     ///< Feature disabled at build time (e.g. SQLite disabled).
+    Unsupported,     ///< Feature unsupported on the current target or configuration.
     Unknown          ///< Unclassified error.
 };
 

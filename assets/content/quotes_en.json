@@ -1,0 +1,113 @@
+{
+  "language": "en",
+  "quotes": [
+    {
+      "text": "The quick brown fox jumps over the lazy dog while the morning sun warms the quiet valley.",
+      "source": "Classic Pangram",
+      "author": "Traditional",
+      "difficulty": "Easy"
+    },
+    {
+      "text": "Simple code is easy to read, easy to test, and easy to change when requirements shift.",
+      "source": "Engineering Notes",
+      "author": "Anonymous",
+      "difficulty": "Easy"
+    },
+    {
+      "text": "Practice builds rhythm first, and speed follows naturally once your fingers trust the layout.",
+      "source": "Typing Craft",
+      "author": "Anonymous",
+      "difficulty": "Easy"
+    },
+    {
+      "text": "Small steps taken every single day compound into remarkable progress over the course of a year.",
+      "source": "Daily Habits",
+      "author": "Anonymous",
+      "difficulty": "Easy"
+    },
+    {
+      "text": "A calm mind sees the whole sentence ahead, letting each keystroke land without hesitation.",
+      "source": "Focus Guide",
+      "author": "Anonymous",
+      "difficulty": "Easy"
+    },
+    {
+      "text": "Simplicity is prerequisite for reliability, and clarity in design always outlives clever tricks.",
+      "source": "Computer Science Reflections",
+      "author": "Edsger W. Dijkstra",
+      "difficulty": "Normal"
+    },
+    {
+      "text": "Programs must be written for people to read, and only incidentally for machines to execute.",
+      "source": "Structure and Interpretation of Computer Programs",
+      "author": "Harold Abelson",
+      "difficulty": "Normal"
+    },
+    {
+      "text": "Perfection is achieved, not when there is nothing more to add, but when there is nothing left to take away.",
+      "source": "Airman's Odyssey",
+      "author": "Antoine de Saint-Exupery",
+      "difficulty": "Normal"
+    },
+    {
+      "text": "Any fool can write code that a computer can understand. Good programmers write code that humans can understand.",
+      "source": "Refactoring",
+      "author": "Martin Fowler",
+      "difficulty": "Normal"
+    },
+    {
+      "text": "First, solve the problem. Then, write the code. Never confuse motion with measurable progress.",
+      "source": "Software Craftsmanship",
+      "author": "John Johnson",
+      "difficulty": "Normal"
+    },
+    {
+      "text": "The best way to predict the future is to invent it, one careful prototype and honest measurement at a time.",
+      "source": "Palo Alto Notes",
+      "author": "Alan Kay",
+      "difficulty": "Normal"
+    },
+    {
+      "text": "Premature optimization is the root of all evil, yet ignoring obvious algorithmic complexity is just as costly.",
+      "source": "Structured Programming",
+      "author": "Donald Knuth",
+      "difficulty": "Hard"
+    },
+    {
+      "text": "Controlling complexity is the essence of computer programming; every abstraction you introduce must pay its own rent.",
+      "source": "Software Tools",
+      "author": "Brian Kernighan",
+      "difficulty": "Hard"
+    },
+    {
+      "text": "There are only two hard things in Computer Science: cache invalidation, naming things, and off-by-one errors.",
+      "source": "Systems Folklore",
+      "author": "Phil Karlton",
+      "difficulty": "Hard"
+    },
+    {
+      "text": "Make each program do one thing well. To do a new job, build afresh rather than complicate old programs with new features.",
+      "source": "The Unix Philosophy",
+      "author": "Doug McIlroy",
+      "difficulty": "Hard"
+    },
+    {
+      "text": "Debugging is twice as hard as writing the code in the first place. Therefore, if you write the code as cleverly as possible, you are not smart enough to debug it.",
+      "source": "Elements of Programming Style",
+      "author": "Brian Kernighan",
+      "difficulty": "Expert"
+    },
+    {
+      "text": "Data dominates. If you have chosen the right data structures and organized things well, the algorithms will almost always be self-evident.",
+      "source": "Five Rules of Programming",
+      "author": "Rob Pike",
+      "difficulty": "Expert"
+    },
+    {
+      "text": "Measuring programming progress by lines of code is like measuring aircraft building progress by weight; elegance is measured by what you safely omit.",
+      "source": "Software Engineering Essays",
+      "author": "Bill Gates",
+      "difficulty": "Expert"
+    }
+  ]
+}

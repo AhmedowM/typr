@@ -15,11 +15,13 @@
 namespace typr {
 
 namespace detail {
-#ifdef TYPR_ENABLE_SQLITE
-Result<std::shared_ptr<IContentProvider>> makeSqliteContentProviderImpl(
-    std::string dbPath,
+Result<std::shared_ptr<IContentProvider>> makeJsonContentProviderImpl(
+    std::string jsonPath,
     ContentQuery query);
-#endif
+
+Result<std::shared_ptr<IContentProvider>> makeJsonStringContentProviderImpl(
+    std::string jsonText,
+    ContentQuery query);
 } // namespace detail
 
 namespace {
@@ -260,18 +262,22 @@ Result<std::shared_ptr<IContentProvider>> makeFileProvider(
     return std::make_shared<FileProvider>(std::move(filepath), std::move(query));
 }
 
-Result<std::shared_ptr<IContentProvider>> makeSqliteContentProvider(
-    std::string dbPath,
+Result<std::shared_ptr<IContentProvider>> makeJsonContentProvider(
+    std::string jsonPath,
     ContentQuery query) {
-    if (dbPath.empty()) {
-        return makeError(ErrorCode::InvalidArgument, "SQLite content DB path must not be empty");
+    if (jsonPath.empty()) {
+        return makeError(ErrorCode::InvalidArgument, "JSON content path must not be empty");
     }
-#ifdef TYPR_ENABLE_SQLITE
-    return detail::makeSqliteContentProviderImpl(std::move(dbPath), std::move(query));
-#else
-    (void)query;
-    return makeError(ErrorCode::Unsupported, "SQLite support was disabled at build time (TYPR_ENABLE_SQLITE=OFF)");
-#endif
+    return detail::makeJsonContentProviderImpl(std::move(jsonPath), std::move(query));
+}
+
+Result<std::shared_ptr<IContentProvider>> makeJsonStringContentProvider(
+    std::string jsonText,
+    ContentQuery query) {
+    if (jsonText.empty()) {
+        return makeError(ErrorCode::InvalidArgument, "JSON content text must not be empty");
+    }
+    return detail::makeJsonStringContentProviderImpl(std::move(jsonText), std::move(query));
 }
 
 Result<std::shared_ptr<IContentProvider>> makeWeakKeyProvider(

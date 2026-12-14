@@ -356,13 +356,27 @@ TyprContentProvider* typr_content_from_file(const char* filepath, const TyprCont
     return new TyprContentProvider{std::move(*res)};
 }
 
-TyprContentProvider* typr_content_from_sqlite(const char* db_path, const TyprContentQuery* query) {
+TyprContentProvider* typr_content_from_json(const char* json_path, const TyprContentQuery* query) {
     clearLastError();
-    if (!db_path) {
-        setLastError("db_path is NULL");
+    if (!json_path) {
+        setLastError("json_path is NULL");
         return nullptr;
     }
-    auto res = typr::makeSqliteContentProvider(db_path, fromCQuery(query));
+    auto res = typr::makeJsonContentProvider(json_path, fromCQuery(query));
+    if (!res) {
+        setLastError(res.error().message);
+        return nullptr;
+    }
+    return new TyprContentProvider{std::move(*res)};
+}
+
+TyprContentProvider* typr_content_from_json_string(const char* json_text, const TyprContentQuery* query) {
+    clearLastError();
+    if (!json_text) {
+        setLastError("json_text is NULL");
+        return nullptr;
+    }
+    auto res = typr::makeJsonStringContentProvider(json_text, fromCQuery(query));
     if (!res) {
         setLastError(res.error().message);
         return nullptr;
@@ -419,13 +433,13 @@ TyprRepository* typr_repo_create_memory(void) {
     return new TyprRepository{typr::makeMemoryRepository()};
 }
 
-TyprRepository* typr_repo_open_sqlite(const char* db_path) {
+TyprRepository* typr_repo_open_json(const char* dir_path) {
     clearLastError();
-    if (!db_path) {
-        setLastError("db_path is NULL");
+    if (!dir_path) {
+        setLastError("dir_path is NULL");
         return nullptr;
     }
-    auto res = typr::openSqliteRepository(db_path);
+    auto res = typr::openJsonRepository(dir_path);
     if (!res) {
         setLastError(res.error().message);
         return nullptr;
