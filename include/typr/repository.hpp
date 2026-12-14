@@ -1,6 +1,6 @@
 /**
  * @file repository.hpp
- * @brief Session persistence port (@ref IRepository) with in-memory and optional SQLite backends.
+ * @brief Session persistence port (@ref IRepository) with in-memory and JSONL/JSON backends.
  */
 #pragma once
 
@@ -24,7 +24,7 @@ namespace typr {
  *
  * Implementations must be thread-safe for concurrent reads and writes.
  * Callers on WASM or embedded targets can provide their own implementation
- * (e.g. IndexedDB or flash storage) when SQLite is disabled.
+ * (e.g. IndexedDB or flash storage) or use @ref makeMemoryRepository().
  */
 class TYPR_API IRepository {
 public:
@@ -125,11 +125,14 @@ public:
 [[nodiscard]] TYPR_API std::shared_ptr<IRepository> makeMemoryRepository();
 
 /**
- * @brief Open or create a SQLite-backed @ref IRepository (requires @c TYPR_ENABLE_SQLITE=ON).
- * @param dbPath Path to the SQLite database file (or ":memory:").
- * @return Shared pointer to the opened repository, @ref ErrorCode::Unsupported if SQLite is disabled,
- *         or @ref ErrorCode::StorageFailed if the database cannot be opened/initialized.
+ * @brief Open or create a JSONL/JSON-backed @ref IRepository in @p dirPath.
+ *
+ * Persists session records in @c sessions.jsonl (append-only JSON Lines) and
+ * lifetime per-key analytics in @c stats.json inside @p dirPath.
+ *
+ * @param dirPath Directory path where @c sessions.jsonl and @c stats.json are stored.
+ * @return Shared pointer to the opened repository, or @ref ErrorCode::StorageFailed / @ref ErrorCode::InvalidArgument.
  */
-[[nodiscard]] TYPR_API Result<std::shared_ptr<IRepository>> openSqliteRepository(std::string dbPath);
+[[nodiscard]] TYPR_API Result<std::shared_ptr<IRepository>> openJsonRepository(std::string dirPath);
 
 } // namespace typr

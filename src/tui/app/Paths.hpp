@@ -26,16 +26,15 @@ struct Paths {
 #endif
     }
 
-    static std::filesystem::path sessionsDb() {
-        auto dir = userDataDir();
-        return dir / "sessions.db";
+    static std::filesystem::path historyDir() {
+        return userDataDir();
     }
 
     static std::filesystem::path settingsFile() {
         return userDataDir() / "settings.ini";
     }
 
-    static std::filesystem::path contentDbDir() {
+    static std::filesystem::path contentDir() {
         return userDataDir() / "content";
     }
 

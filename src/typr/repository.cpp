@@ -10,9 +10,7 @@
 namespace typr {
 
 namespace detail {
-#ifdef TYPR_ENABLE_SQLITE
-Result<std::shared_ptr<IRepository>> openSqliteRepositoryImpl(std::string dbPath);
-#endif
+Result<std::shared_ptr<IRepository>> openJsonRepositoryImpl(std::string dirPath);
 } // namespace detail
 
 namespace {
@@ -173,15 +171,11 @@ std::shared_ptr<IRepository> makeMemoryRepository() {
     return std::make_shared<MemoryRepository>();
 }
 
-Result<std::shared_ptr<IRepository>> openSqliteRepository(std::string dbPath) {
-    if (dbPath.empty()) {
-        return makeError(ErrorCode::InvalidArgument, "SQLite repository path must not be empty");
+Result<std::shared_ptr<IRepository>> openJsonRepository(std::string dirPath) {
+    if (dirPath.empty()) {
+        return makeError(ErrorCode::InvalidArgument, "JSON repository directory path must not be empty");
     }
-#ifdef TYPR_ENABLE_SQLITE
-    return detail::openSqliteRepositoryImpl(std::move(dbPath));
-#else
-    return makeError(ErrorCode::Unsupported, "SQLite support was disabled at build time (TYPR_ENABLE_SQLITE=OFF)");
-#endif
+    return detail::openJsonRepositoryImpl(std::move(dirPath));
 }
 
 } // namespace typr

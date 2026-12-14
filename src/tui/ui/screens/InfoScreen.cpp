@@ -41,7 +41,7 @@ ftxui::Component InfoScreen(
             row("typr", TYPR_VERSION, "Minimalist terminal typing trainer"),
             row("libtypr", "v" + libtyprVer, "C++23 word-based typing engine + prefixed C ABI"),
             row("ftxui", FTXUI_VERSION, "C++ terminal UI framework"),
-            row("sqlite", SQLITE_VERSION, "Optional embedded session & key_stats storage"),
+            row("glaze", GLAZE_VERSION, "C++23 JSON & JSONL content/history storage"),
             text(""),
         }));
 

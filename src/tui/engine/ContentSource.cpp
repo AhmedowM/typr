@@ -23,8 +23,8 @@ std::shared_ptr<IContentProvider> ContentSource::makeProvider() {
 
 std::shared_ptr<IContentProvider> ContentSource::makeProvider(
     ContentType type,
-    const std::filesystem::path& sentencesDb,
-    const std::filesystem::path& wordsDb,
+    const std::filesystem::path& quotesJson,
+    const std::filesystem::path& wordsJson,
     const std::filesystem::path& filePath,
     const ContentFilter& filter) {
 
@@ -38,7 +38,7 @@ std::shared_ptr<IContentProvider> ContentSource::makeProvider(
             if (!filter.difficulty.empty() && filter.difficulty != "all") {
                 q.difficulty = filter.difficulty;
             }
-            res = makeSqliteContentProvider(sentencesDb.string(), std::move(q));
+            res = makeJsonContentProvider(quotesJson.string(), std::move(q));
             break;
         }
         case ContentType::CommonWords: {
@@ -47,7 +47,7 @@ std::shared_ptr<IContentProvider> ContentSource::makeProvider(
             q.limit = filter.limitOverride > 0 ? filter.limitOverride : 60;
             q.minWordLength = filter.minWordLength;
             q.maxWordLength = filter.maxWordLength;
-            res = makeSqliteContentProvider(wordsDb.string(), std::move(q));
+            res = makeJsonContentProvider(wordsJson.string(), std::move(q));
             break;
         }
         case ContentType::RandomWords: {
@@ -56,7 +56,7 @@ std::shared_ptr<IContentProvider> ContentSource::makeProvider(
             q.limit = filter.limitOverride > 0 ? filter.limitOverride : 60;
             q.minWordLength = filter.minWordLength;
             q.maxWordLength = filter.maxWordLength;
-            res = makeSqliteContentProvider(wordsDb.string(), std::move(q));
+            res = makeJsonContentProvider(wordsJson.string(), std::move(q));
             break;
         }
         case ContentType::WeakKeys: {
@@ -65,7 +65,7 @@ std::shared_ptr<IContentProvider> ContentSource::makeProvider(
             q.limit = 180; // Larger candidate pool so weak-key filter finds plenty of matches
             q.minWordLength = filter.minWordLength;
             q.maxWordLength = filter.maxWordLength;
-            auto baseRes = makeSqliteContentProvider(wordsDb.string(), std::move(q));
+            auto baseRes = makeJsonContentProvider(wordsJson.string(), std::move(q));
             auto base = baseRes ? std::move(*baseRes) : makeProvider();
             res = makeWeakKeyProvider(std::move(base), filter.weakKeys);
             break;

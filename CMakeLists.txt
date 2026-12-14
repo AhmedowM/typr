@@ -47,25 +47,17 @@ message(STATUS "typr version: ${PROJECT_VERSION} (${TYPR_GIT_DESCRIBE})")
 # ---- Build Options ----
 if(EMSCRIPTEN)
     option(BUILD_SHARED_LIBS "Build libtypr as a shared library" OFF)
-    option(TYPR_ENABLE_SQLITE "Build stripped SQLite3 content and repository backends" OFF)
     option(TYPR_BUILD_TUI "Build typr TUI executable" OFF)
     option(TYPR_BUILD_WASM "Build Emscripten WebAssembly bindings (typr.mjs + typr.wasm)" ON)
     option(TYPR_BUILD_TESTS "Build C++23 and C ABI unit tests" OFF)
 else()
     option(BUILD_SHARED_LIBS "Build libtypr as a shared library" ON)
-    option(TYPR_ENABLE_SQLITE "Build stripped SQLite3 content and repository backends" ON)
     option(TYPR_BUILD_TUI "Build typr TUI executable" ON)
     option(TYPR_BUILD_WASM "Build Emscripten WebAssembly bindings (typr.mjs + typr.wasm)" OFF)
     option(TYPR_BUILD_TESTS "Build C++23 and C ABI unit tests" ${PROJECT_IS_TOP_LEVEL})
 endif()
 option(TYPR_NO_EXCEPTIONS "Build libtypr with -fno-exceptions -fno-rtti" OFF)
 option(TYPR_BUILD_EXAMPLES "Build example programs" OFF)
-option(TYPR_DOWNLOAD_CONTENT_DB "Download content databases for TUI" ON)
-
-if(TYPR_BUILD_TUI AND NOT TYPR_ENABLE_SQLITE)
-    message(STATUS "TYPR_BUILD_TUI requires TYPR_ENABLE_SQLITE; enabling TYPR_ENABLE_SQLITE")
-    set(TYPR_ENABLE_SQLITE ON CACHE BOOL "Build stripped SQLite3 content and repository backends" FORCE)
-endif()
 
 # ---- Unified Output Directories & RPATH ----
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -121,15 +113,8 @@ if(TYPR_BUILD_DOCS)
 endif()
 
 # ---- Installation & CMake Package Config ----
-if(TYPR_ENABLE_SQLITE AND NOT BUILD_SHARED_LIBS)
-    install(TARGETS sqlite3
-        EXPORT typrTargets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    )
-endif()
-
-install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/tools/content-db/
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/typr/content-db
+install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/assets/content/
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/typr/content
 )
 
 install(EXPORT typrTargets
