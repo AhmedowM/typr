@@ -1,0 +1,107 @@
+---
+import Layout from '../layouts/Layout.astro';
+
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<Layout
+  title="404 — Page Not Found"
+  description="The requested page could not be found on typr."
+  fullBleed={true}
+>
+  <section class="err-shell">
+    <div class="err-card">
+      <div class="err-top">
+        <span class="err-code">HTTP 404</span>
+        <span class="err-err">ErrorCode::InvalidArgument</span>
+      </div>
+      <h1 class="err-title">Keystroke missed the target.</h1>
+      <p class="err-desc">
+        The page you requested does not exist or moved during the docs restructuring.
+        Jump back to the playground, guides, or search the API reference.
+      </p>
+
+      <div class="err-actions">
+        <a href={`${BASE}/`} class="btn-primary">Back to Home →</a>
+        <a href={`${BASE}/play`} class="btn-secondary">WASM Playground</a>
+        <a href={`${BASE}/reference/api/`} class="btn-secondary">API Reference</a>
+        <button type="button" class="btn-secondary" id="err-search-btn">Search Docs (/)</button>
+      </div>
+    </div>
+  </section>
+</Layout>
+
+<style>
+  .err-shell {
+    min-height: calc(100dvh - 140px);
+    display: grid;
+    place-items: center;
+    padding: 3rem clamp(1.25rem, 3.5vw, 2.5rem);
+  }
+  .err-card {
+    width: min(640px, 100%);
+    padding: clamp(1.75rem, 4vw, 2.5rem);
+    border-radius: 16px;
+    border: 1px solid var(--typr-border-strong);
+    background: var(--typr-surface);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22);
+  }
+  .err-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-family: var(--typr-font-mono);
+    font-size: 0.8rem;
+  }
+  .err-code {
+    color: var(--typr-accent);
+    font-weight: 600;
+  }
+  .err-err {
+    color: var(--typr-danger);
+  }
+  .err-title {
+    margin: 0.85rem 0 0;
+    font-size: clamp(1.75rem, 3.5vw, 2.4rem);
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+  .err-desc {
+    margin: 0.9rem 0 0;
+    color: var(--typr-text-secondary);
+  }
+  .err-actions {
+    margin-top: 1.65rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+  .btn-primary,
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.62rem 1rem;
+    border-radius: 9px;
+    text-decoration: none;
+    font-family: var(--typr-font-sans);
+    font-weight: 600;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .btn-primary {
+    background: var(--typr-accent);
+    color: var(--typr-accent-contrast);
+  }
+  .btn-secondary {
+    background: var(--typr-surface-elevated);
+    color: var(--typr-text);
+    border: 1px solid var(--typr-border-strong);
+  }
+</style>
+
+<script is:inline>
+  document.getElementById('err-search-btn')?.addEventListener('click', () => {
+    document.getElementById('open-search-btn')?.click();
+  });
+</script>

@@ -56,8 +56,10 @@ else()
     option(TYPR_BUILD_WASM "Build Emscripten WebAssembly bindings (typr.mjs + typr.wasm)" OFF)
     option(TYPR_BUILD_TESTS "Build C++23 and C ABI unit tests" ${PROJECT_IS_TOP_LEVEL})
 endif()
+option(TYPR_BUILD_LIBRARIES "Build libtypr core library" ON)
 option(TYPR_NO_EXCEPTIONS "Build libtypr with -fno-exceptions -fno-rtti" OFF)
 option(TYPR_BUILD_EXAMPLES "Build example programs" OFF)
+option(TYPR_BUILD_DOCS "Build Doxygen HTML and XML API documentation" OFF)
 
 # ---- Unified Output Directories & RPATH ----
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
@@ -72,10 +74,14 @@ endif()
 
 # ---- External Dependencies ----
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
-include(Dependencies)
+if(TYPR_BUILD_LIBRARIES OR TYPR_BUILD_TUI)
+    include(Dependencies)
+endif()
 
 # ---- Components ----
-add_subdirectory(src/typr)
+if(TYPR_BUILD_LIBRARIES)
+    add_subdirectory(src/typr)
+endif()
 
 if(TYPR_BUILD_TUI)
     add_subdirectory(src/tui)
@@ -98,18 +104,8 @@ endif()
 
 # ---- Documentation ----
 if(TYPR_BUILD_DOCS)
-    find_package(Doxygen REQUIRED)
-    configure_file(
-        ${CMAKE_CURRENT_SOURCE_DIR}/docs/Doxyfile.in
-        ${CMAKE_CURRENT_BINARY_DIR}/docs/Doxyfile
-        @ONLY
-    )
-    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/docs)
-    add_custom_target(docs ALL
-        COMMAND ${DOXYGEN_EXECUTABLE} ${CMAKE_CURRENT_BINARY_DIR}/docs/Doxyfile
-        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-        COMMENT "Generate HTML API documentation"
-    )
+    include(Docs)
+    typr_add_docs()
 endif()
 
 # ---- Installation & CMake Package Config ----
@@ -117,11 +113,13 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/assets/content/
     DESTINATION ${CMAKE_INSTALL_DATADIR}/typr/content
 )
 
-install(EXPORT typrTargets
-    FILE typrTargets.cmake
-    NAMESPACE typr::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/typr
-)
+if(TYPR_BUILD_LIBRARIES)
+    install(EXPORT typrTargets
+        FILE typrTargets.cmake
+        NAMESPACE typr::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/typr
+    )
+endif()
 
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/typrConfig.cmake.in"

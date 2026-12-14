@@ -1,0 +1,616 @@
+---
+import Layout from '../layouts/Layout.astro';
+import projectMeta from '../data/project-meta.json';
+
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const capabilities = [
+  {
+    name: 'Word-Based Core Engine',
+    tag: 'cpp23 · expected',
+    detail: 'Zero-exception std::expected<T, Error> state machine with PIMPL ABI isolation, -fno-exceptions -fno-rtti support, and sub-3ms snapshots.',
+  },
+  {
+    name: 'Prefixed C11 ABI',
+    tag: 'typr.h · ffi',
+    detail: 'Stable typr_* and Typr* C interface compiled directly into libtypr with full parity for SessionRules, key_stats, and weak-key drills.',
+  },
+  {
+    name: 'Glaze JSON & JSONL',
+    tag: 'zero sqlite · fast',
+    detail: 'Curated JSON content packs and tail-resilient sessions.jsonl + stats.json persistence — no SQLite bloat on native or WebAssembly.',
+  },
+  {
+    name: 'Emscripten WebAssembly',
+    tag: 'wasm32 · 322 KB',
+    detail: 'ES6 embind module (typr.mjs + typr.wasm) with JSON content packs and Challenge Rules, verified in Node.js and live in the Playground.',
+  },
+  {
+    name: 'Responsive FTXUI Terminal',
+    tag: 'typr · tui',
+    detail: 'Smooth 3-line canvas, 5 switchable themes, Braille WPM charts, F3 PB Matrix & QWERTY heatmap, F4 settings.ini, and Ctrl+P pause.',
+  },
+  {
+    name: 'Multi-Arch Packages',
+    tag: 'x64 · arm64 · universal2',
+    detail: 'Automated Linux (.tar.gz, .deb, .rpm), macOS Universal2, Windows x64/ARM64 (.zip), and WASM release artifacts.',
+  },
+];
+
+const platforms = [
+  { name: 'Linux x64 & ARM64', detail: 'GCC 13+ / Clang 18+ · .tar.gz, .deb, .rpm' },
+  { name: 'Windows x64 & ARM64', detail: 'MSVC 2022+ / Clang / MinGW GCC · .zip' },
+  { name: 'macOS Universal2', detail: 'Apple Silicon + Intel (arm64;x86_64) · .tar.gz' },
+  { name: 'WebAssembly', detail: 'Emscripten ES6 module (typr.mjs + typr.wasm)' },
+  { name: 'Lite / Embedded', detail: 'Static -fno-exceptions -fno-rtti · C++23 core' },
+];
+---
+
+<Layout
+  title="typr"
+  description="A pure C++23 word-based typing engine with C11 ABI, Emscripten WebAssembly, and FTXUI terminal UI."
+  fullBleed={true}
+>
+  <div class="landing-shell" id="landing-shell">
+    <canvas class="glyph-field" id="glyph-field" aria-hidden="true"></canvas>
+    <div class="landing-grain" aria-hidden="true"></div>
+
+    <!-- Hero -->
+    <section class="hero-section">
+      <div class="landing-container hero-grid">
+        <div class="hero-copy">
+          <h1 class="hero-title">A fast C++23 typing engine for terminals, native apps, and the web.</h1>
+          <p class="hero-subtitle">
+            <strong>typr</strong> pairs a zero-exception C++23 core and prefixed C11 ABI with Glaze JSON/JSONL persistence, Emscripten WebAssembly, and an instant FTXUI terminal interface.
+          </p>
+
+          <div class="hero-meta">
+            <span class="status-pill">
+              <span class="status-pulse" aria-hidden="true"></span>
+              {projectMeta.tag} · MIT License
+            </span>
+            <span>Linux · Windows · macOS · WASM · Embedded</span>
+          </div>
+
+          <div class="hero-cta-row">
+            <a href={`${BASE}/play`} class="btn-primary">
+              <span>Launch WASM Playground</span>
+              <span aria-hidden="true">→</span>
+            </a>
+            <a href={`${BASE}/getting-started/quickstart`} class="btn-secondary">
+              <span>Quickstart</span>
+            </a>
+            <a href={`${BASE}/reference/api/`} class="btn-ghost">
+              API Reference
+            </a>
+          </div>
+        </div>
+
+        <div class="hero-card">
+          <div class="hc-top">
+            <span class="hc-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+            <span class="hc-file">main.cpp · C++23</span>
+            <span class="hc-badge">0 exceptions · 0 RTTI</span>
+          </div>
+          <pre class="hc-code"><code><span class="tok-kw">auto</span> prov = typr::makeJsonContentProvider(
+    <span class="tok-str">"words_en.json"</span>);
+typr::EngineConfig cfg&#123;
+    .testMode = typr::TestMode::time(<span class="tok-num">30</span>),
+    .rules    = &#123;.minAccuracy = <span class="tok-num">95.0</span>&#125;,
+    .contentProvider = std::move(*prov),
+&#125;;
+<span class="tok-kw">auto</span> engine = typr::Engine::create(std::move(cfg));
+engine-&gt;start();</code></pre>
+          <div class="hc-metrics">
+            <div><span class="hc-m-val">322 KB</span><span class="hc-m-lbl">typr.wasm</span></div>
+            <div><span class="hc-m-val">&lt; 3 ms</span><span class="hc-m-lbl">TUI frame</span></div>
+            <div><span class="hc-m-val">10</span><span class="hc-m-lbl">Release targets</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Capabilities Ledger -->
+    <section class="landing-section">
+      <div class="landing-container">
+        <h2 class="section-heading">Built for embedding and speed</h2>
+        <p class="section-lead">
+          Link <code>libtypr</code> from C++23 or C11, run it in the browser via WebAssembly, or launch the standalone terminal trainer.
+        </p>
+
+        <div class="ledger-list">
+          {capabilities.map((cap) => (
+            <div class="ledger-row">
+              <div class="ledger-left">
+                <h3 class="ledger-title">{cap.name}</h3>
+                <span class="ledger-tag">{cap.tag}</span>
+              </div>
+              <p class="ledger-detail">{cap.detail}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Platform Matrix + Quick Build -->
+    <section class="landing-section landing-section-last">
+      <div class="landing-container matrix-grid">
+        <div class="matrix-panel">
+          <h2 class="matrix-title">Tested Platforms</h2>
+          <div class="matrix-rows">
+            {platforms.map((p) => (
+              <div class="matrix-item">
+                <span class="matrix-name">{p.name}</span>
+                <span class="matrix-detail">{p.detail}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div class="matrix-panel">
+          <h2 class="matrix-title">Build &amp; Run in 60 Seconds</h2>
+          <pre class="landing-pre"><code>git clone https://github.com/AhmedowM/typr.git
+cd typr
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+./build/bin/typr</code></pre>
+          <div class="matrix-links">
+            <a href={`${BASE}/getting-started/installation`}>Full installation guide →</a>
+            <a href={`${BASE}/download`}>Download {projectMeta.tag} packages →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+</Layout>
+
+<style>
+  .landing-shell {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .glyph-field {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    mask-image: radial-gradient(ellipse 92% 72% at 50% 20%, #000 35%, transparent 100%);
+  }
+
+  .landing-grain {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.025;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .landing-container {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 1220px;
+    margin-inline: auto;
+    padding-inline: clamp(1.25rem, 3.5vw, 2.5rem);
+  }
+
+  .hero-section {
+    padding-block: clamp(3.5rem, 7vw, 6rem);
+    border-bottom: 1px solid var(--typr-border);
+  }
+
+  .hero-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+    gap: clamp(1.75rem, 3.8vw, 3rem);
+    align-items: center;
+  }
+
+  .hero-title {
+    margin: 0;
+    font-size: clamp(2.25rem, 4.3vw, 3.65rem);
+    font-weight: 700;
+    line-height: 1.03;
+    letter-spacing: -0.035em;
+    text-wrap: balance;
+  }
+
+  .hero-subtitle {
+    margin: 1.2rem 0 0;
+    max-width: 56ch;
+    font-size: clamp(1rem, 1.25vw, 1.12rem);
+    color: var(--typr-text-secondary);
+  }
+
+  .hero-meta {
+    margin-top: 1.35rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.65rem 1rem;
+    font-size: 0.86rem;
+    color: var(--typr-text-muted);
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.25rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid var(--typr-accent-border);
+    background: var(--typr-accent-soft);
+    color: var(--typr-accent);
+    font-family: var(--typr-font-mono);
+    font-size: 0.78rem;
+  }
+
+  .status-pulse {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--typr-emerald);
+  }
+
+  .hero-cta-row {
+    margin-top: 1.65rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.65rem 1.05rem;
+    border-radius: 9px;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.92rem;
+    white-space: nowrap;
+    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  }
+
+  .btn-primary {
+    background: var(--typr-accent);
+    color: var(--typr-accent-contrast);
+  }
+  .btn-primary:hover {
+    background: var(--typr-accent-bright);
+    transform: translateY(-1px);
+  }
+
+  .btn-secondary {
+    background: var(--typr-surface);
+    border: 1px solid var(--typr-border-strong);
+  }
+  .btn-secondary:hover {
+    border-color: var(--typr-accent-border);
+    background: var(--typr-surface-elevated);
+  }
+
+  .btn-ghost {
+    color: var(--typr-text-secondary);
+  }
+  .btn-ghost:hover {
+    color: var(--typr-text);
+    background: var(--typr-surface-elevated);
+  }
+
+  /* Hero Code + Telemetry Card */
+  .hero-card {
+    border-radius: 14px;
+    border: 1px solid var(--typr-border-strong);
+    background: var(--typr-code-bg);
+    color: var(--typr-code-text);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
+    overflow: hidden;
+  }
+  .hc-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.75rem;
+    padding: 0.7rem 1rem;
+    background: var(--typr-code-header);
+    border-bottom: 1px solid var(--typr-code-border);
+    font-family: var(--typr-font-mono);
+    font-size: 0.74rem;
+  }
+  .hc-dots {
+    display: flex;
+    gap: 0.35rem;
+  }
+  .hc-dots span {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.16);
+  }
+  .hc-file {
+    color: var(--typr-code-muted);
+  }
+  .hc-badge {
+    color: var(--raw-emerald-dark);
+  }
+  .hc-code {
+    margin: 0;
+    padding: 1.15rem 1.15rem;
+    font-size: 0.78rem;
+    line-height: 1.62;
+    overflow-x: auto;
+  }
+  .tok-kw { color: #67e8f9; }
+  .tok-str { color: #34d399; }
+  .tok-num { color: #fbbf24; }
+  .hc-metrics {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border-top: 1px solid var(--typr-code-border);
+    padding: 0.85rem 1.2rem;
+    gap: 0.5rem;
+  }
+  .hc-metrics > div {
+    display: flex;
+    flex-direction: column;
+  }
+  .hc-m-val {
+    font-family: var(--typr-font-mono);
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--raw-accent-dark);
+  }
+  .hc-m-lbl {
+    font-family: var(--typr-font-mono);
+    font-size: 0.7rem;
+    color: var(--typr-code-muted);
+  }
+
+  .landing-section {
+    padding-block: clamp(3rem, 5.5vw, 4.5rem);
+    border-bottom: 1px solid var(--typr-border);
+  }
+  .landing-section-last {
+    border-bottom: none;
+  }
+
+  .section-heading {
+    margin: 0;
+    font-size: clamp(1.65rem, 2.8vw, 2.2rem);
+    letter-spacing: -0.025em;
+  }
+
+  .section-lead {
+    margin: 0.6rem 0 0;
+    color: var(--typr-text-secondary);
+    max-width: 62ch;
+  }
+
+  .ledger-list {
+    margin-top: 2rem;
+    border-top: 1px solid var(--typr-border);
+  }
+
+  .ledger-row {
+    display: grid;
+    grid-template-columns: 0.9fr 1.4fr;
+    gap: 1rem 2rem;
+    padding-block: 1.25rem;
+    border-bottom: 1px solid var(--typr-border);
+    align-items: baseline;
+  }
+
+  .ledger-title {
+    margin: 0;
+    font-size: 1.08rem;
+  }
+
+  .ledger-tag {
+    display: inline-block;
+    margin-top: 0.25rem;
+    font-family: var(--typr-font-mono);
+    font-size: 0.76rem;
+    color: var(--typr-accent);
+  }
+
+  .ledger-detail {
+    margin: 0;
+    color: var(--typr-text-secondary);
+  }
+
+  .matrix-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    gap: 1.5rem;
+  }
+
+  .matrix-panel {
+    border: 1px solid var(--typr-border-strong);
+    background: var(--typr-surface);
+    border-radius: 14px;
+    padding: 1.5rem;
+  }
+
+  .matrix-title {
+    margin: 0 0 1rem;
+    font-size: 1.2rem;
+  }
+
+  .matrix-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .matrix-item {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0.7rem;
+    border-bottom: 1px solid var(--typr-border);
+  }
+  .matrix-item:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .matrix-name {
+    font-weight: 600;
+  }
+  .matrix-detail {
+    font-size: 0.86rem;
+    color: var(--typr-text-muted);
+    font-family: var(--typr-font-mono);
+  }
+
+  .landing-pre {
+    margin: 0;
+    padding: 1rem 1.1rem;
+    border-radius: 10px;
+    background: var(--typr-code-bg);
+    color: var(--typr-code-text);
+    border: 1px solid var(--typr-code-border);
+    overflow-x: auto;
+    font-size: 0.84rem;
+    line-height: 1.6;
+  }
+
+  .matrix-links {
+    margin-top: 1rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+  .matrix-links a {
+    color: var(--typr-accent);
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 0.9rem;
+  }
+
+  @media (max-width: 960px) {
+    .hero-grid,
+    .ledger-row,
+    .matrix-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+
+<script is:inline>
+  (function () {
+    const shell = document.getElementById('landing-shell');
+    const canvas = document.getElementById('glyph-field');
+    if (!shell || !canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const GLYPHS = 'asdfjkl;typr{}[]/>_01';
+    const CELL = 34;
+    const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    const allowMotion = matchMedia('(prefers-reduced-motion: no-preference)').matches;
+
+    let pointer = { x: -9999, y: -9999, active: false };
+    let rafId = 0;
+    let width = 0;
+    let height = 0;
+    let cells = [];
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = shell.clientWidth;
+      height = shell.clientHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const cols = Math.ceil(width / CELL) + 1;
+      const rows = Math.ceil(height / CELL) + 1;
+      cells = [];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          cells.push({
+            x: c * CELL + 12,
+            y: r * CELL + 20,
+            ch: GLYPHS[(r * 7 + c * 13) % GLYPHS.length],
+            energy: 0,
+          });
+        }
+      }
+      draw(0);
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, width, height);
+      const isDark =
+        document.documentElement.dataset.theme === 'dark' ||
+        (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+      const baseRgb = isDark ? '148, 163, 184' : '71, 85, 105';
+      const accentRgb = isDark ? '34, 211, 238' : '14, 116, 144';
+
+      ctx.font = '13px "JetBrains Mono", monospace';
+      let needsMore = false;
+
+      for (let i = 0; i < cells.length; i++) {
+        const cell = cells[i];
+        let target = 0;
+        if (pointer.active && finePointer && allowMotion) {
+          const dx = cell.x - pointer.x;
+          const dy = cell.y - pointer.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 175) {
+            target = 1 - dist / 175;
+            if (target > 0.65 && Math.random() < 0.08) {
+              cell.ch = GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
+            }
+          }
+        }
+        cell.energy += (target - cell.energy) * 0.18;
+        if (cell.energy > 0.01) needsMore = true;
+
+        const e = cell.energy;
+        if (e > 0.04) {
+          const alpha = isDark ? (0.10 + e * 0.52) : (0.06 + e * 0.20);
+          ctx.fillStyle = `rgba(${accentRgb}, ${alpha.toFixed(3)})`;
+        } else {
+          ctx.fillStyle = `rgba(${baseRgb}, ${isDark ? '0.065' : '0.045'})`;
+        }
+        ctx.fillText(cell.ch, cell.x, cell.y);
+      }
+
+      if (needsMore || pointer.active) {
+        rafId = requestAnimationFrame(draw);
+      } else {
+        rafId = 0;
+      }
+    }
+
+    function kick() {
+      if (!rafId) rafId = requestAnimationFrame(draw);
+    }
+
+    if (finePointer && allowMotion) {
+      shell.addEventListener('pointermove', (e) => {
+        const rect = shell.getBoundingClientRect();
+        pointer.x = e.clientX - rect.left;
+        pointer.y = e.clientY - rect.top;
+        pointer.active = true;
+        kick();
+      });
+      shell.addEventListener('pointerleave', () => {
+        pointer.active = false;
+        kick();
+      });
+    }
+
+    new ResizeObserver(resize).observe(shell);
+    new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    resize();
+  })();
+</script>

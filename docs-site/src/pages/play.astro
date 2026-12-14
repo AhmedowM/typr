@@ -1,0 +1,568 @@
+---
+import Layout from '../layouts/Layout.astro';
+import projectMeta from '../data/project-meta.json';
+
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<Layout
+  title="WASM Playground"
+  description="Full-featured interactive typing workspace powered by libtypr compiled to WebAssembly."
+  currentPath="/play"
+  fullBleed={true}
+>
+  <section class="play-shell">
+    <div class="play-container">
+      <div class="play-header">
+        <div>
+          <span class="play-kicker">libtypr {projectMeta.tag} · WebAssembly</span>
+          <h1 class="play-title">Typing Playground</h1>
+        </div>
+        <div class="play-status" id="wasm-status">Loading typr.wasm…</div>
+      </div>
+
+      <!-- Mode & Modifier Bar -->
+      <div class="play-toolbar" role="toolbar" aria-label="Test configuration">
+        <div class="tb-group" role="group" aria-label="Test mode">
+          <button type="button" class="tb-btn is-active" data-mode="time" data-val="15">time 15s</button>
+          <button type="button" class="tb-btn" data-mode="time" data-val="30">time 30s</button>
+          <button type="button" class="tb-btn" data-mode="time" data-val="60">time 60s</button>
+          <button type="button" class="tb-btn" data-mode="words" data-val="10">words 10</button>
+          <button type="button" class="tb-btn" data-mode="words" data-val="25">words 25</button>
+          <button type="button" class="tb-btn" data-mode="words" data-val="50">words 50</button>
+          <button type="button" class="tb-btn" data-mode="quote" data-val="1">quote</button>
+          <button type="button" class="tb-btn" data-mode="zen" data-val="0">zen</button>
+        </div>
+
+        <div class="tb-group" role="group" aria-label="Modifiers">
+          <button type="button" class="tb-btn" id="mod-punct" aria-pressed="false">punctuation</button>
+          <button type="button" class="tb-btn" id="mod-nums" aria-pressed="false">numbers</button>
+          <button type="button" class="tb-btn" id="mod-sd" aria-pressed="false">sudden death</button>
+          <button type="button" class="tb-btn tb-restart" id="btn-restart">↻ Restart</button>
+        </div>
+      </div>
+
+      <!-- Live Telemetry Strip -->
+      <div class="play-hud">
+        <div class="hud-item">
+          <span class="hud-val" id="hud-wpm">0.0</span>
+          <span class="hud-lbl">WPM</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-val" id="hud-raw">0.0</span>
+          <span class="hud-lbl">RAW</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-val" id="hud-acc">100%</span>
+          <span class="hud-lbl">ACCURACY</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-val" id="hud-con">100%</span>
+          <span class="hud-lbl">CONSISTENCY</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-val" id="hud-timer">15.0s</span>
+          <span class="hud-lbl" id="hud-timer-lbl">REMAINING</span>
+        </div>
+      </div>
+
+      <!-- Interactive Canvas -->
+      <div class="play-stage" id="play-stage" tabindex="0" role="application" aria-label="WASM typing canvas">
+        <div class="play-words" id="play-words"></div>
+        <div class="play-quote-meta" id="play-quote-meta"></div>
+        <div class="play-hint" id="play-hint">Click here &amp; start typing · <kbd>Tab</kbd> restarts · <kbd>Ctrl+Backspace</kbd> deletes word</div>
+      </div>
+
+      <!-- Results Card -->
+      <div class="play-results" id="play-results" hidden>
+        <div class="res-head">
+          <div>
+            <span class="res-reason" id="res-reason">completed</span>
+            <h2 class="res-title">Session Summary</h2>
+          </div>
+          <button type="button" class="btn-res-restart" id="btn-res-restart">New Test (Tab)</button>
+        </div>
+        <div class="res-grid">
+          <div class="res-stat"><span class="res-val" id="res-wpm">0</span><span class="res-lbl">Net WPM</span></div>
+          <div class="res-stat"><span class="res-val" id="res-raw">0</span><span class="res-lbl">Raw WPM</span></div>
+          <div class="res-stat"><span class="res-val" id="res-acc">0%</span><span class="res-lbl">Accuracy</span></div>
+          <div class="res-stat"><span class="res-val" id="res-con">0%</span><span class="res-lbl">Consistency</span></div>
+          <div class="res-stat"><span class="res-val" id="res-chars">0/0/0/0</span><span class="res-lbl">C / I / E / M</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</Layout>
+
+<style>
+  .play-shell {
+    padding: clamp(2rem, 4vw, 3.5rem) clamp(1.25rem, 3.5vw, 2.5rem) 4rem;
+  }
+  .play-container {
+    max-width: 1080px;
+    margin-inline: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  .play-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 1rem;
+  }
+  .play-kicker {
+    font-family: var(--typr-font-mono);
+    font-size: 0.78rem;
+    color: var(--typr-accent);
+  }
+  .play-title {
+    margin: 0.15rem 0 0;
+    font-size: clamp(1.8rem, 3vw, 2.4rem);
+    letter-spacing: -0.03em;
+  }
+  .play-status {
+    font-family: var(--typr-font-mono);
+    font-size: 0.8rem;
+    line-height: 1.4;
+    padding: 0.38rem 0.85rem;
+    max-width: 100%;
+    border-radius: 999px;
+    border: 1px solid var(--typr-border-strong);
+    background: var(--typr-surface);
+    color: var(--typr-text-secondary);
+  }
+  .play-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: 12px;
+    border: 1px solid var(--typr-border-strong);
+    background: var(--typr-surface);
+  }
+  .tb-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+  .tb-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--typr-text-secondary);
+    font-family: var(--typr-font-mono);
+    font-size: 0.8rem;
+    padding: 0.36rem 0.65rem;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  .tb-btn:hover {
+    color: var(--typr-text);
+    background: var(--typr-surface-elevated);
+  }
+  .tb-btn.is-active,
+  .tb-btn[aria-pressed='true'] {
+    color: var(--typr-accent);
+    background: var(--typr-accent-soft);
+    border-color: var(--typr-accent-border);
+  }
+  .tb-restart {
+    border-color: var(--typr-border-strong);
+  }
+  .play-hud {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .hud-item {
+    padding: 0.85rem 1rem;
+    border-radius: 11px;
+    border: 1px solid var(--typr-border);
+    background: var(--typr-surface);
+    display: flex;
+    flex-direction: column;
+  }
+  .hud-val {
+    font-family: var(--typr-font-mono);
+    font-size: 1.45rem;
+    font-weight: 600;
+    color: var(--typr-accent);
+  }
+  .hud-lbl {
+    font-family: var(--typr-font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
+    color: var(--typr-text-muted);
+  }
+  .play-stage {
+    border-radius: 14px;
+    border: 1px solid var(--typr-border-strong);
+    background: var(--typr-code-bg);
+    color: var(--typr-code-text);
+    padding: 1.75rem clamp(1.25rem, 3vw, 2rem) 1.15rem;
+    min-height: 230px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1.25rem;
+    outline: none;
+    cursor: text;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .play-stage:focus {
+    border-color: var(--raw-accent-dark);
+    box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.35);
+  }
+  .play-words {
+    font-family: var(--typr-font-mono);
+    font-size: clamp(1.1rem, 1.8vw, 1.35rem);
+    line-height: 1.9;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.15rem 0.65rem;
+    user-select: none;
+  }
+  :global(.pw-word) {
+    display: inline-flex;
+  }
+  :global(.pw-ch) {
+    color: #64748b;
+    position: relative;
+  }
+  :global(.pw-ch.is-correct) {
+    color: #eef2f7;
+  }
+  :global(.pw-ch.is-incorrect) {
+    color: #f87171;
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  :global(.pw-ch.is-extra) {
+    color: #fca5a5;
+    opacity: 0.85;
+  }
+  :global(.pw-ch.is-missed) {
+    color: #fbbf24;
+  }
+  :global(.pw-ch.is-caret::before),
+  :global(.pw-word-end.is-caret::after) {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: 0.22em;
+    bottom: 0.22em;
+    width: 2.5px;
+    background: #22d3ee;
+    border-radius: 2px;
+  }
+  :global(.pw-word-end.is-caret::after) {
+    left: auto;
+    right: -2px;
+  }
+  .play-quote-meta {
+    font-size: 0.86rem;
+    color: var(--raw-accent-dark);
+    font-family: var(--typr-font-mono);
+  }
+  .play-hint {
+    font-size: 0.78rem;
+    color: var(--typr-code-muted);
+    border-top: 1px solid var(--typr-code-border);
+    padding-top: 0.75rem;
+  }
+  .play-hint kbd {
+    padding: 0.08rem 0.35rem;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--typr-code-text);
+  }
+  .play-results {
+    border-radius: 14px;
+    border: 1px solid var(--typr-accent-border);
+    background: var(--typr-surface);
+    padding: 1.5rem;
+  }
+  .res-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+  .res-reason {
+    font-family: var(--typr-font-mono);
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    color: var(--typr-emerald);
+  }
+  .res-title {
+    margin: 0.15rem 0 0;
+    font-size: 1.25rem;
+  }
+  .btn-res-restart {
+    padding: 0.55rem 1rem;
+    border-radius: 8px;
+    border: none;
+    background: var(--typr-accent);
+    color: var(--typr-accent-contrast);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .res-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+  .res-stat {
+    display: flex;
+    flex-direction: column;
+  }
+  .res-val {
+    font-family: var(--typr-font-mono);
+    font-size: 1.4rem;
+    font-weight: 700;
+    color: var(--typr-text);
+  }
+  .res-lbl {
+    font-size: 0.78rem;
+    color: var(--typr-text-muted);
+  }
+
+  @media (max-width: 780px) {
+    .play-hud,
+    .res-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .play-hud .hud-item:last-child,
+    .res-grid .res-stat:last-child {
+      grid-column: 1 / -1;
+    }
+  }
+</style>
+
+<script define:vars={{ BASE }}>
+  const statusEl = document.getElementById('wasm-status');
+  const stageEl = document.getElementById('play-stage');
+  const wordsEl = document.getElementById('play-words');
+  const quoteMetaEl = document.getElementById('play-quote-meta');
+  const hudWpm = document.getElementById('hud-wpm');
+  const hudRaw = document.getElementById('hud-raw');
+  const hudAcc = document.getElementById('hud-acc');
+  const hudCon = document.getElementById('hud-con');
+  const hudTimer = document.getElementById('hud-timer');
+  const hudTimerLbl = document.getElementById('hud-timer-lbl');
+  const resultsEl = document.getElementById('play-results');
+  const resReason = document.getElementById('res-reason');
+  const resWpm = document.getElementById('res-wpm');
+  const resRaw = document.getElementById('res-raw');
+  const resAcc = document.getElementById('res-acc');
+  const resCon = document.getElementById('res-con');
+  const resChars = document.getElementById('res-chars');
+
+  const modeBtns = [...document.querySelectorAll('[data-mode]')];
+  const punctBtn = document.getElementById('mod-punct');
+  const numsBtn = document.getElementById('mod-nums');
+  const sdBtn = document.getElementById('mod-sd');
+  const restartBtn = document.getElementById('btn-restart');
+  const resRestartBtn = document.getElementById('btn-res-restart');
+
+  let typr = null;
+  let engine = null;
+  let wordsJson = null;
+  let quotesData = null;
+  let tickTimer = null;
+
+  const cfg = {
+    mode: 'time',
+    val: 15,
+    punctuation: false,
+    numbers: false,
+    suddenDeath: false,
+  };
+
+  async function initWasm() {
+    try {
+      const mod = await import(/* @vite-ignore */ `${BASE}/wasm/typr.mjs`);
+      typr = await mod.default();
+      const [wRes, qRes] = await Promise.all([
+        fetch(`${BASE}/wasm/content/words_en.json`),
+        fetch(`${BASE}/wasm/content/quotes_en.json`),
+      ]);
+      if (wRes.ok) wordsJson = await wRes.text();
+      if (qRes.ok) quotesData = await qRes.json();
+      if (statusEl) statusEl.textContent = `libtypr ${typr.version()} · wasm32 ready`;
+      createSession();
+    } catch (err) {
+      if (statusEl) statusEl.textContent = `WASM unavailable (${err?.message || err})`;
+    }
+  }
+
+  function createSession() {
+    if (!typr) return;
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+    if (engine) { engine.delete(); engine = null; }
+    if (resultsEl) resultsEl.hidden = true;
+
+    const options = {
+      mode: cfg.mode,
+      durationSeconds: cfg.mode === 'time' ? cfg.val : 0,
+      wordCount: cfg.mode === 'words' ? cfg.val : 0,
+      punctuation: cfg.punctuation,
+      numbers: cfg.numbers,
+      suddenDeath: cfg.suddenDeath,
+    };
+
+    if (cfg.mode === 'quote' && quotesData?.quotes?.length) {
+      const q = quotesData.quotes[Math.floor(Math.random() * quotesData.quotes.length)];
+      options.text = q.text;
+      options.quoteSource = q.source || '';
+      options.quoteAuthor = q.author || '';
+    } else if (cfg.mode !== 'zen' && wordsJson) {
+      options.jsonContent = wordsJson;
+      options.contentMode = 'random_words';
+      options.contentLimit = cfg.mode === 'words' ? cfg.val : 80;
+    }
+
+    engine = new typr.TyprEngine(options);
+    engine.start();
+    render();
+    tickTimer = setInterval(() => {
+      if (!engine) return;
+      engine.tick();
+      render();
+    }, 100);
+  }
+
+  function render() {
+    if (!engine || !wordsEl) return;
+    const snap = engine.snapshot();
+    const st = engine.state();
+    const live = snap.stats || engine.stats();
+
+    if (hudWpm) hudWpm.textContent = (live.wpm ?? 0).toFixed(1);
+    if (hudRaw) hudRaw.textContent = (live.wpmRaw ?? 0).toFixed(1);
+    if (hudAcc) hudAcc.textContent = `${(live.accuracy ?? 100).toFixed(0)}%`;
+    if (hudCon) hudCon.textContent = `${(live.consistency ?? 100).toFixed(0)}%`;
+
+    if (cfg.mode === 'time') {
+      if (hudTimerLbl) hudTimerLbl.textContent = 'REMAINING';
+      if (hudTimer) hudTimer.textContent = `${(engine.remainingMs() / 1000).toFixed(1)}s`;
+    } else {
+      if (hudTimerLbl) hudTimer.textContent = `${snap.activeWordIndex}/${snap.words.length}`;
+      if (hudTimerLbl) hudTimerLbl.textContent = 'WORDS';
+    }
+
+    if (quoteMetaEl) {
+      quoteMetaEl.textContent = snap.quote?.author
+        ? `— ${snap.quote.author}${snap.quote.source ? ` · ${snap.quote.source}` : ''}`
+        : '';
+    }
+
+    wordsEl.replaceChildren(
+      ...snap.words.map((w, wi) => {
+        const wSpan = document.createElement('span');
+        wSpan.className = 'pw-word';
+        const target = w.target || '';
+        const typed = w.typed || '';
+        const states = w.charStates || [];
+        const len = Math.max(target.length, typed.length, states.length);
+
+        for (let ci = 0; ci < len; ci++) {
+          const chSpan = document.createElement('span');
+          const chState = states[ci] || 'untyped';
+          chSpan.textContent = ci < target.length ? target[ci] : (typed[ci] || '');
+          let cls = `pw-ch is-${chState}`;
+          if (st !== 'finished' && wi === snap.activeWordIndex && ci === snap.activeCharIndex) {
+            cls += ' is-caret';
+          }
+          chSpan.className = cls;
+          wSpan.appendChild(chSpan);
+        }
+
+        if (st !== 'finished' && wi === snap.activeWordIndex && snap.activeCharIndex >= len) {
+          if (wSpan.lastElementChild) {
+            wSpan.lastElementChild.classList.add('pw-word-end', 'is-caret');
+          } else {
+            const caretOnly = document.createElement('span');
+            caretOnly.className = 'pw-ch is-caret';
+            caretOnly.textContent = ' ';
+            wSpan.appendChild(caretOnly);
+          }
+        }
+        return wSpan;
+      })
+    );
+
+    if (st === 'finished') {
+      if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+      const stats = engine.stats();
+      if (resultsEl) resultsEl.hidden = false;
+      if (resReason) resReason.textContent = engine.finishReason();
+      if (resWpm) resWpm.textContent = stats.wpm.toFixed(1);
+      if (resRaw) resRaw.textContent = stats.wpmRaw.toFixed(1);
+      if (resAcc) resAcc.textContent = `${stats.accuracy.toFixed(1)}%`;
+      if (resCon) resCon.textContent = `${stats.consistency.toFixed(1)}%`;
+      if (resChars) resChars.textContent = `${stats.chars.correct}/${stats.chars.incorrect}/${stats.chars.extra}/${stats.chars.missed}`;
+    }
+  }
+
+  stageEl?.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      createSession();
+      return;
+    }
+    if (!engine || engine.state() === 'finished' || e.ctrlKey && e.key.toLowerCase() !== 'backspace') return;
+    if (e.metaKey || e.altKey) return;
+
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      if (e.ctrlKey) engine.backspaceWord();
+      else engine.backspace();
+      render();
+      return;
+    }
+
+    if (e.key.length === 1) {
+      e.preventDefault();
+      engine.keyPress(e.key);
+      render();
+    }
+  });
+
+  modeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cfg.mode = btn.dataset.mode || 'time';
+      cfg.val = Number(btn.dataset.val || '15');
+      modeBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+      createSession();
+      requestAnimationFrame(() => stageEl?.focus({ preventScroll: true }));
+    });
+  });
+
+  const bindToggle = (btn, key) => {
+    btn?.addEventListener('click', () => {
+      cfg[key] = !cfg[key];
+      btn.setAttribute('aria-pressed', String(cfg[key]));
+      createSession();
+      requestAnimationFrame(() => stageEl?.focus({ preventScroll: true }));
+    });
+  };
+  bindToggle(punctBtn, 'punctuation');
+  bindToggle(numsBtn, 'numbers');
+  bindToggle(sdBtn, 'suddenDeath');
+
+  restartBtn?.addEventListener('click', () => {
+    createSession();
+    requestAnimationFrame(() => stageEl?.focus({ preventScroll: true }));
+  });
+  resRestartBtn?.addEventListener('click', () => {
+    createSession();
+    requestAnimationFrame(() => stageEl?.focus({ preventScroll: true }));
+  });
+
+  initWasm();
+</script>

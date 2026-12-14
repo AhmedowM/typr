@@ -1,0 +1,105 @@
+---
+import projectMeta from '../data/project-meta.json';
+
+interface Props {
+  currentPath?: string;
+}
+
+const { currentPath = '' } = Astro.props;
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+
+const links = [
+  { label: 'Playground', href: `${BASE}/play` },
+  { label: 'Quickstart', href: `${BASE}/getting-started/quickstart` },
+  { label: 'Guides', href: `${BASE}/guides/cpp-library` },
+  { label: 'API Reference', href: `${BASE}/reference/api/` },
+  { label: 'Download', href: `${BASE}/download` },
+];
+---
+
+<header class="site-header">
+  <div class="header-inner">
+    <a href={`${BASE}/`} class="brand">
+      <span class="brand-mark" aria-hidden="true">t_</span>
+      <span>typr</span>
+    </a>
+
+    <nav class="header-nav" aria-label="Main navigation">
+      {links.map((link) => (
+        <a
+          href={link.href}
+          aria-current={currentPath && link.href.includes(currentPath) ? 'page' : undefined}
+        >
+          {link.label}
+        </a>
+      ))}
+    </nav>
+
+    <div class="header-actions">
+      <button type="button" class="icon-btn" id="open-search-btn" aria-label="Search documentation">
+        <span>Search</span>
+        <kbd class="kbd-hint">/</kbd>
+      </button>
+      <button type="button" class="icon-btn" id="theme-toggle-btn" aria-label="Toggle color theme">
+        <span id="theme-toggle-label">Theme</span>
+      </button>
+      <a href="https://github.com/AhmedowM/typr" class="icon-btn header-repo-btn" target="_blank" rel="noreferrer">
+        {projectMeta.tag}
+      </a>
+      <button
+        type="button"
+        class="icon-btn mobile-menu-btn"
+        id="mobile-menu-btn"
+        aria-expanded="false"
+        aria-controls="mobile-nav-drawer"
+        aria-label="Toggle navigation menu"
+      >
+        Menu
+      </button>
+    </div>
+  </div>
+
+  <nav id="mobile-nav-drawer" class="mobile-nav-drawer" aria-label="Mobile navigation" hidden>
+    {links.map((link) => (
+      <a
+        href={link.href}
+        aria-current={currentPath && link.href.includes(currentPath) ? 'page' : undefined}
+      >
+        {link.label}
+      </a>
+    ))}
+  </nav>
+</header>
+
+<script is:inline>
+  (function () {
+    const btn = document.getElementById('theme-toggle-btn');
+    const label = document.getElementById('theme-toggle-label');
+    const getTheme = () =>
+      document.documentElement.dataset.theme ||
+      (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+
+    const syncLabel = () => {
+      if (label) label.textContent = getTheme() === 'dark' ? 'Dark' : 'Light';
+    };
+    syncLabel();
+
+    btn?.addEventListener('click', () => {
+      const next = getTheme() === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem('typr-theme', next);
+      } catch {}
+      syncLabel();
+    });
+
+    const menuBtn = document.getElementById('mobile-menu-btn');
+    const drawer = document.getElementById('mobile-nav-drawer');
+    menuBtn?.addEventListener('click', () => {
+      if (!drawer) return;
+      const nextOpen = drawer.hidden;
+      drawer.hidden = !nextOpen;
+      menuBtn.setAttribute('aria-expanded', String(nextOpen));
+    });
+  })();
+</script>

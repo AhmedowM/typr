@@ -1,0 +1,179 @@
+---
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<dialog id="typr-search-dialog" class="search-dialog" closedby="any" aria-labelledby="search-dialog-title">
+  <div class="search-head">
+    <h2 id="search-dialog-title" class="sr-only">Search documentation and API reference</h2>
+    <input
+      id="typr-search-input"
+      type="text"
+      placeholder="Search guides, Engine, makeJsonContentProvider, typr_engine_create..."
+      autocomplete="off"
+      autofocus
+    />
+    <form method="dialog">
+      <button type="submit" class="search-close">Esc</button>
+    </form>
+  </div>
+  <div id="typr-search-results" class="search-results" aria-live="polite">
+    <p class="search-empty">Type to search guides and Doxygen API symbols.</p>
+  </div>
+</dialog>
+
+<style>
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .search-head {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.85rem 1rem;
+    border-bottom: 1px solid var(--typr-border);
+  }
+  #typr-search-input {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--typr-text);
+    font-family: var(--typr-font-sans);
+    font-size: 0.98rem;
+    outline: none;
+  }
+  .search-close {
+    border: 1px solid var(--typr-border-strong);
+    background: var(--typr-surface-elevated);
+    color: var(--typr-text-muted);
+    border-radius: 6px;
+    padding: 0.2rem 0.5rem;
+    font-family: var(--typr-font-mono);
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+  .search-results {
+    max-height: 55dvh;
+    overflow-y: auto;
+    padding: 0.5rem;
+  }
+  .search-empty {
+    margin: 1rem;
+    color: var(--typr-text-muted);
+    font-size: 0.9rem;
+  }
+  :global(.search-item) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: 8px;
+    text-decoration: none;
+  }
+  :global(.search-item:hover) {
+    background: var(--typr-surface-elevated);
+  }
+  :global(.search-item-title) {
+    font-weight: 600;
+    color: var(--typr-text);
+    font-size: 0.94rem;
+  }
+  :global(.search-item-meta) {
+    font-size: 0.8rem;
+    color: var(--typr-text-muted);
+  }
+</style>
+
+<script define:vars={{ BASE }}>
+  const dialog = document.getElementById('typr-search-dialog');
+  const openBtn = document.getElementById('open-search-btn');
+  const input = document.getElementById('typr-search-input');
+  const resultsEl = document.getElementById('typr-search-results');
+  let index = null;
+
+  async function ensureIndex() {
+    if (index) return index;
+    try {
+      const res = await fetch(`${BASE}/search-index.json`);
+      index = res.ok ? await res.json() : [];
+    } catch {
+      index = [];
+    }
+    return index;
+  }
+
+  function renderResults(query) {
+    if (!resultsEl || !index) return;
+    const q = query.trim().toLowerCase();
+    if (!q) {
+      resultsEl.innerHTML = '<p class="search-empty">Type to search guides and Doxygen API symbols.</p>';
+      return;
+    }
+    const hits = index
+      .filter((item) =>
+        `${item.title} ${item.description} ${item.body}`.toLowerCase().includes(q)
+      )
+      .slice(0, 12);
+
+    if (hits.length === 0) {
+      resultsEl.innerHTML = '<p class="search-empty">No matching pages or symbols.</p>';
+      return;
+    }
+
+    resultsEl.replaceChildren(
+      ...hits.map((item) => {
+        const a = document.createElement('a');
+        a.className = 'search-item';
+        a.href = `${BASE}${item.href}`;
+        const title = document.createElement('span');
+        title.className = 'search-item-title';
+        title.textContent = item.title;
+        const meta = document.createElement('span');
+        meta.className = 'search-item-meta';
+        meta.textContent = `${item.section} · ${item.description || item.href}`;
+        a.append(title, meta);
+        return a;
+      })
+    );
+  }
+
+  async function openSearch() {
+    if (!dialog) return;
+    await ensureIndex();
+    dialog.showModal();
+    input?.focus();
+  }
+
+  openBtn?.addEventListener('click', openSearch);
+  input?.addEventListener('input', (e) => renderResults(e.target.value));
+
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target && e.target.tagName) || '';
+    const typingTarget =
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      e.target?.isContentEditable ||
+      e.target?.id === 'play-stage';
+    if ((e.key === '/' && !typingTarget) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+      e.preventDefault();
+      openSearch();
+    }
+  });
+
+  // Progressive light-dismiss fallback when closedby="any" is unsupported
+  if (dialog && !('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = (e) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+    dialog.addEventListener('pointerup', (e) => {
+      if (pressedOutside && outside(e)) dialog.close();
+    });
+  }
+</script>

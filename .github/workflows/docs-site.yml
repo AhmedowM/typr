@@ -1,0 +1,106 @@
+name: Deploy docs to GitHub Pages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs-site/**"
+      - "include/**"
+      - "docs/**"
+      - "cmake/Docs.cmake"
+      - "cmake/CheckDocs.cmake"
+      - ".github/workflows/docs-site.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "docs-site/**"
+      - "include/**"
+      - "docs/**"
+      - "cmake/Docs.cmake"
+      - "cmake/CheckDocs.cmake"
+      - ".github/workflows/docs-site.yml"
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Doxygen toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build doxygen graphviz
+
+      - name: Generate Doxygen XML
+        run: |
+          cmake -S . -B build/docs -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DTYPR_BUILD_LIBRARIES=OFF \
+            -DTYPR_BUILD_DOCS=ON \
+            -DTYPR_BUILD_TUI=OFF \
+            -DTYPR_BUILD_TESTS=OFF \
+            -DTYPR_BUILD_EXAMPLES=OFF
+          cmake --build build/docs --target doc-check
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Build WASM Playground
+        run: |
+          emcmake cmake -B build-wasm -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm --parallel
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        working-directory: ./docs-site
+        run: npm install
+
+      - name: Build site
+        working-directory: ./docs-site
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run build
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./docs-site/dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.event_name == 'workflow_run')
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

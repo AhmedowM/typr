@@ -1,0 +1,22 @@
+{
+  "name": "typr-docs",
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Website, live WASM playground, and API documentation for typr — C++23 typing engine",
+  "scripts": {
+    "dev": "astro dev",
+    "start": "astro dev",
+    "predev": "node scripts/build-version-assets.mjs && node scripts/build-release-artifacts.mjs && node scripts/build-doxygen-api.mjs && node scripts/sync-wasm-assets.mjs && node scripts/build-search-index.mjs",
+    "prebuild": "node scripts/build-version-assets.mjs && node scripts/build-release-artifacts.mjs && node scripts/build-doxygen-api.mjs && node scripts/sync-wasm-assets.mjs && node scripts/build-search-index.mjs",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.1.1",
+    "@fontsource/space-grotesk": "^5.1.1",
+    "astro": "^4.16.0"
+  },
+  "engines": {
+    "node": ">=18.17.0"
+  }
+}

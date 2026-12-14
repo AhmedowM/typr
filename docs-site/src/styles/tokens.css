@@ -1,0 +1,119 @@
+/*
+ * Dual-theme semantic design tokens for typr docs.
+ * Phosphor Cyan + Deep Slate (dark) / Crisp Mineral Paper (light).
+ */
+
+:root {
+  color-scheme: light dark;
+
+  --raw-bg-light: #f6f8fa;
+  --raw-bg-dark: #07090d;
+
+  --raw-surface-light: #ffffff;
+  --raw-surface-dark: #0e1219;
+
+  --raw-elevated-light: #edf1f5;
+  --raw-elevated-dark: #141a24;
+
+  --raw-hover-light: #e2e8f0;
+  --raw-hover-dark: #1b2230;
+
+  --raw-text-light: #0f172a;
+  --raw-text-dark: #eef2f7;
+
+  --raw-text-sec-light: #475569;
+  --raw-text-sec-dark: #9aa6b8;
+
+  --raw-text-muted-light: #64748b;
+  --raw-text-muted-dark: #7d899c;
+
+  --raw-border-light: rgba(15, 23, 42, 0.1);
+  --raw-border-dark: rgba(238, 242, 247, 0.085);
+
+  --raw-border-strong-light: rgba(15, 23, 42, 0.18);
+  --raw-border-strong-dark: rgba(238, 242, 247, 0.16);
+
+  --raw-accent-light: #0e7490;
+  --raw-accent-dark: #22d3ee;
+
+  --raw-accent-bright-light: #155e75;
+  --raw-accent-bright-dark: #67e8f9;
+
+  --raw-accent-soft-light: rgba(14, 116, 144, 0.1);
+  --raw-accent-soft-dark: rgba(34, 211, 238, 0.12);
+
+  --raw-accent-border-light: rgba(14, 116, 144, 0.35);
+  --raw-accent-border-dark: rgba(34, 211, 238, 0.42);
+
+  --raw-emerald-light: #059669;
+  --raw-emerald-dark: #34d399;
+
+  --raw-danger-light: #dc2626;
+  --raw-danger-dark: #f87171;
+
+  --typr-bg: var(--raw-bg-light);
+  --typr-surface: var(--raw-surface-light);
+  --typr-surface-elevated: var(--raw-elevated-light);
+  --typr-surface-hover: var(--raw-hover-light);
+  --typr-text: var(--raw-text-light);
+  --typr-text-secondary: var(--raw-text-sec-light);
+  --typr-text-muted: var(--raw-text-muted-light);
+  --typr-border: var(--raw-border-light);
+  --typr-border-strong: var(--raw-border-strong-light);
+  --typr-accent: var(--raw-accent-light);
+  --typr-accent-bright: var(--raw-accent-bright-light);
+  --typr-accent-soft: var(--raw-accent-soft-light);
+  --typr-accent-border: var(--raw-accent-border-light);
+  --typr-accent-contrast: #ffffff;
+  --typr-emerald: var(--raw-emerald-light);
+  --typr-danger: var(--raw-danger-light);
+
+  --typr-code-bg: #0a0e14;
+  --typr-code-header: #101620;
+  --typr-code-text: #e6edf5;
+  --typr-code-muted: #7d899c;
+  --typr-code-border: rgba(238, 242, 247, 0.1);
+
+  --typr-font-sans: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --typr-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --typr-bg: var(--raw-bg-dark);
+    --typr-surface: var(--raw-surface-dark);
+    --typr-surface-elevated: var(--raw-elevated-dark);
+    --typr-surface-hover: var(--raw-hover-dark);
+    --typr-text: var(--raw-text-dark);
+    --typr-text-secondary: var(--raw-text-sec-dark);
+    --typr-text-muted: var(--raw-text-muted-dark);
+    --typr-border: var(--raw-border-dark);
+    --typr-border-strong: var(--raw-border-strong-dark);
+    --typr-accent: var(--raw-accent-dark);
+    --typr-accent-bright: var(--raw-accent-bright-dark);
+    --typr-accent-soft: var(--raw-accent-soft-dark);
+    --typr-accent-border: var(--raw-accent-border-dark);
+    --typr-accent-contrast: #07090d;
+    --typr-emerald: var(--raw-emerald-dark);
+    --typr-danger: var(--raw-danger-dark);
+  }
+}
+
+:root[data-theme='dark'] {
+  --typr-bg: var(--raw-bg-dark);
+  --typr-surface: var(--raw-surface-dark);
+  --typr-surface-elevated: var(--raw-elevated-dark);
+  --typr-surface-hover: var(--raw-hover-dark);
+  --typr-text: var(--raw-text-dark);
+  --typr-text-secondary: var(--raw-text-sec-dark);
+  --typr-text-muted: var(--raw-text-muted-dark);
+  --typr-border: var(--raw-border-dark);
+  --typr-border-strong: var(--raw-border-strong-dark);
+  --typr-accent: var(--raw-accent-dark);
+  --typr-accent-bright: var(--raw-accent-bright-dark);
+  --typr-accent-soft: var(--raw-accent-soft-dark);
+  --typr-accent-border: var(--raw-accent-border-dark);
+  --typr-accent-contrast: #07090d;
+  --typr-emerald: var(--raw-emerald-dark);
+  --typr-danger: var(--raw-danger-dark);
+}

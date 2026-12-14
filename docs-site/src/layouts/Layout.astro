@@ -1,0 +1,76 @@
+---
+import '@fontsource/space-grotesk/400.css';
+import '@fontsource/space-grotesk/500.css';
+import '@fontsource/space-grotesk/700.css';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/600.css';
+import '../styles/tokens.css';
+import '../styles/custom.css';
+
+import Header from '../components/Header.astro';
+import Sidebar from '../components/Sidebar.astro';
+import SearchDialog from '../components/SearchDialog.astro';
+import projectMeta from '../data/project-meta.json';
+
+interface Props {
+  title: string;
+  description?: string;
+  currentPath?: string;
+  fullBleed?: boolean;
+}
+
+const {
+  title,
+  description = 'C++23 word-based typing engine with C11 ABI, Emscripten WebAssembly, and FTXUI terminal UI.',
+  currentPath = '',
+  fullBleed = false,
+} = Astro.props;
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{title === 'typr' ? 'typr — C++23 Typing Engine' : `${title} · typr`}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={`${BASE}/favicon.svg`} />
+    <script is:inline>
+      try {
+        const t = localStorage.getItem('typr-theme');
+        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <Header currentPath={currentPath} />
+
+    {fullBleed ? (
+      <main style="flex: 1;">
+        <slot />
+      </main>
+    ) : (
+      <div class="docs-shell">
+        <Sidebar currentPath={currentPath} />
+        <main class="prose">
+          <slot />
+        </main>
+      </div>
+    )}
+
+    <footer class="site-footer">
+      <div class="footer-inner">
+        <span>typr {projectMeta.tag} · MIT License · Pure C++23 + C11 ABI + WASM</span>
+        <span>
+          <a href={`${BASE}/reference/api/`}>API Reference</a> ·
+          <a href={`${BASE}/download`}>Downloads</a> ·
+          <a href="https://github.com/AhmedowM/typr" target="_blank" rel="noreferrer">GitHub</a>
+        </span>
+      </div>
+    </footer>
+
+    <SearchDialog />
+  </body>
+</html>

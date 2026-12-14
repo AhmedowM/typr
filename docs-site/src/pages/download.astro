@@ -1,0 +1,57 @@
+---
+import Layout from '../layouts/Layout.astro';
+import releaseArtifacts from '../data/release-artifacts.json';
+
+function formatBytes(bytes: number) {
+  if (!bytes) return '—';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+const groups = ['Linux', 'macOS', 'Windows', 'WebAssembly', 'Other']
+  .map((os) => ({
+    os,
+    items: (releaseArtifacts.assets || []).filter((a) => a.os === os),
+  }))
+  .filter((g) => g.items.length > 0);
+---
+
+<Layout title="Downloads" currentPath="/download">
+  <h1>Downloads ({releaseArtifacts.tag})</h1>
+  <p>
+    Prebuilt binaries, development headers, CMake config files, and WebAssembly packages from{' '}
+    <a href={releaseArtifacts.releaseUrl} target="_blank" rel="noreferrer">GitHub Releases</a>.
+  </p>
+
+  {groups.length === 0 ? (
+    <p>No release assets cached at build time. Visit <a href={releaseArtifacts.releaseUrl} target="_blank" rel="noreferrer">GitHub Releases</a> directly.</p>
+  ) : (
+    groups.map((group) => (
+      <section>
+        <h2>{group.os}</h2>
+        <div class="table-wrap">
+          <table>
+          <thead>
+            <tr>
+              <th>Package</th>
+              <th>Arch</th>
+              <th>Format</th>
+              <th>Size</th>
+            </tr>
+          </thead>
+          <tbody>
+            {group.items.map((asset) => (
+              <tr>
+                <td><a href={asset.url}>{asset.name}</a></td>
+                <td><code>{asset.arch}</code></td>
+                <td>{asset.format}</td>
+                <td>{formatBytes(asset.size)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        </div>
+      </section>
+    ))
+  )}
+</Layout>

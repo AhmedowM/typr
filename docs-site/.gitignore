@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.astro/
+src/data/doxygen-api.json
+src/data/release-artifacts.json
+src/data/project-meta.json
+public/search-index.json
+public/wasm/

@@ -1,0 +1,45 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import apiCatalog from '../../../data/doxygen-api.json';
+
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+const compounds = apiCatalog.compounds || [];
+---
+
+<Layout title="API Reference" currentPath="/reference/api/">
+  <h1>API Reference</h1>
+  <p>
+    Generated directly from Doxygen XML over <code>include/</code> (<code>*.hpp</code> and <code>*.h</code>).
+  </p>
+
+  {compounds.length === 0 ? (
+    <p>
+      Doxygen XML was not generated in this local build. Run{' '}
+      <code>cmake -B build/docs -DTYPR_BUILD_DOCS=ON &amp;&amp; cmake --build build/docs --target doc-check</code>{' '}
+      to populate the API reference.
+    </p>
+  ) : (
+    <div class="table-wrap">
+      <table>
+      <thead>
+        <tr>
+          <th>Symbol</th>
+          <th>Kind</th>
+          <th>Header</th>
+          <th>Summary</th>
+        </tr>
+      </thead>
+      <tbody>
+        {compounds.map((comp) => (
+          <tr>
+            <td><a href={`${BASE}/reference/api/${comp.id}`}><code>{comp.name}</code></a></td>
+            <td>{comp.kind}</td>
+            <td><code>{comp.headerFile}</code></td>
+            <td>{comp.brief || '—'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+    </div>
+  )}
+</Layout>

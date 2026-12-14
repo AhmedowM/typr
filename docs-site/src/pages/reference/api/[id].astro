@@ -1,0 +1,78 @@
+---
+import Layout from '../../../layouts/Layout.astro';
+import apiCatalog from '../../../data/doxygen-api.json';
+
+export function getStaticPaths() {
+  return (apiCatalog.compounds || []).map((comp) => ({
+    params: { id: comp.id },
+    props: { comp },
+  }));
+}
+
+const { comp } = Astro.props;
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<Layout title={comp.name} currentPath="/reference/api/">
+  <p><a href={`${BASE}/reference/api/`}>← All API Symbols</a></p>
+  <h1>{comp.name}</h1>
+  <p><strong>Kind:</strong> {comp.kind} · <strong>Header:</strong> <code>{comp.headerFile}</code></p>
+  {comp.brief && <p>{comp.brief}</p>}
+  {comp.detailed && <p>{comp.detailed}</p>}
+
+  <h2>Members</h2>
+  {(comp.members || []).length === 0 ? (
+    <p>No public members documented.</p>
+  ) : (
+    comp.members.map((m) => (
+      <section class="api-member">
+        <pre class="api-sig"><code>{m.type ? `${m.type} ` : ''}{m.name}{m.argsstring || ''}</code></pre>
+        {m.brief && <p>{m.brief}</p>}
+        {m.detailed && <p>{m.detailed}</p>}
+        {m.paramDocs && m.paramDocs.length > 0 && (
+          <ul class="api-params">
+            {m.paramDocs.map((p) => (
+              <li><code>{p.name}</code> — {p.desc}</li>
+            ))}
+          </ul>
+        )}
+        {m.returns && <p><strong>Returns:</strong> {m.returns}</p>}
+        {m.enumvalues && m.enumvalues.length > 0 && (
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Enumerator</th><th>Value</th><th>Description</th></tr>
+              </thead>
+              <tbody>
+                {m.enumvalues.map((ev) => (
+                  <tr>
+                    <td><code>{ev.name}</code></td>
+                    <td><code>{ev.initializer || '—'}</code></td>
+                    <td>{ev.brief || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    ))
+  )}
+</Layout>
+
+<style>
+  .api-member {
+    margin-bottom: 1.75rem;
+    padding-bottom: 1.25rem;
+    border-bottom: 1px solid var(--typr-border);
+  }
+  .api-sig {
+    margin: 0 0 0.65rem;
+    padding: 0.7rem 0.95rem;
+    font-size: 0.85rem;
+  }
+  .api-params {
+    margin: 0.5rem 0;
+    padding-left: 1.25rem;
+  }
+</style>

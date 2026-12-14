@@ -1,0 +1,57 @@
+---
+import { navGroups } from '../data/navigation';
+
+interface Props {
+  currentPath: string;
+}
+
+const { currentPath } = Astro.props;
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, '');
+const norm = (p: string) => p.replace(/\/$/, '');
+---
+
+<aside class="docs-sidebar" aria-label="Documentation sections">
+  <button
+    type="button"
+    class="icon-btn sidebar-toggle-btn"
+    id="sidebar-toggle-btn"
+    aria-expanded="false"
+    aria-controls="sidebar-nav-tree"
+  >
+    <span>Documentation Menu</span>
+    <span aria-hidden="true">▾</span>
+  </button>
+
+  <div class="sidebar-tree" id="sidebar-nav-tree">
+    {navGroups.map((group) => (
+      <div class="sidebar-group">
+        <h2 class="sidebar-label">{group.label}</h2>
+        <ul class="sidebar-list">
+          {group.items.map((item) => {
+            const fullHref = `${BASE}${item.href}`;
+            const active = norm(currentPath) === norm(item.href);
+            return (
+              <li>
+                <a href={fullHref} aria-current={active ? 'page' : undefined}>
+                  {item.title}
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    ))}
+  </div>
+</aside>
+
+<script is:inline>
+  (function () {
+    const btn = document.getElementById('sidebar-toggle-btn');
+    const tree = document.getElementById('sidebar-nav-tree');
+    btn?.addEventListener('click', () => {
+      if (!tree) return;
+      const open = tree.classList.toggle('is-open');
+      btn.setAttribute('aria-expanded', String(open));
+    });
+  })();
+</script>
