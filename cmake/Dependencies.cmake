@@ -4,16 +4,34 @@ include(FetchContent)
 set(TYPR_GLAZE_VERSION "v5.0.2" CACHE STRING "Glaze version tag")
 
 if(NOT TARGET glaze::glaze)
-    FetchContent_Declare(
-        glaze
-        GIT_REPOSITORY https://github.com/stephenberry/glaze.git
-        GIT_TAG        ${TYPR_GLAZE_VERSION}
-        GIT_SHALLOW    TRUE
-    )
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
+        FetchContent_Declare(
+            glaze
+            GIT_REPOSITORY https://github.com/stephenberry/glaze.git
+            GIT_TAG        ${TYPR_GLAZE_VERSION}
+            GIT_SHALLOW    TRUE
+            EXCLUDE_FROM_ALL
+        )
+    else()
+        FetchContent_Declare(
+            glaze
+            GIT_REPOSITORY https://github.com/stephenberry/glaze.git
+            GIT_TAG        ${TYPR_GLAZE_VERSION}
+            GIT_SHALLOW    TRUE
+        )
+    endif()
     set(glaze_ENABLE_SSL OFF CACHE BOOL "" FORCE)
     set(BUILD_TESTING_SAVED "${BUILD_TESTING}")
     set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(glaze)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
+        FetchContent_MakeAvailable(glaze)
+    else()
+        FetchContent_GetProperties(glaze)
+        if(NOT glaze_POPULATED)
+            FetchContent_Populate(glaze)
+            add_subdirectory("${glaze_SOURCE_DIR}" "${glaze_BINARY_DIR}" EXCLUDE_FROM_ALL)
+        endif()
+    endif()
     set(BUILD_TESTING "${BUILD_TESTING_SAVED}" CACHE BOOL "" FORCE)
 endif()
 

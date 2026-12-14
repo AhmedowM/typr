@@ -1,0 +1,144 @@
+name: Release Build
+
+on:
+  workflow_call:
+    inputs:
+      artifact_prefix:
+        description: Artifact name prefix (e.g. tag name or test label)
+        required: true
+        type: string
+
+jobs:
+  native:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-24.04
+            cpack_gen: "TGZ;DEB;RPM"
+            run_tests: true
+            extra_cmake: ""
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+            cpack_gen: "TGZ;DEB;RPM"
+            run_tests: true
+            extra_cmake: ""
+          - name: macos-universal2
+            os: macos-latest
+            cpack_gen: "TGZ"
+            run_tests: true
+            extra_cmake: '-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"'
+          - name: windows-x64
+            os: windows-latest
+            cpack_gen: "ZIP"
+            run_tests: true
+            extra_cmake: "-A x64"
+          - name: windows-arm64
+            os: windows-latest
+            cpack_gen: "ZIP"
+            run_tests: false
+            extra_cmake: "-A ARM64"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+
+      - name: Configure
+        shell: bash
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DTYPR_BUILD_TESTS=${{ matrix.run_tests && 'ON' || 'OFF' }}
+          -DTYPR_BUILD_EXAMPLES=OFF
+          -DCPACK_GENERATOR="${{ matrix.cpack_gen }}"
+          ${{ matrix.extra_cmake }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        if: matrix.run_tests
+        run: ctest --test-dir build --output-on-failure -C Release
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p build/dist
+          cpack --config build/CPackConfig.cmake -C Release -B "$(pwd)/build/dist"
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_prefix }}-${{ matrix.name }}
+          path: |
+            build/dist/*.tar.gz
+            build/dist/*.zip
+            build/dist/*.deb
+            build/dist/*.rpm
+          if-no-files-found: error
+
+  wasm:
+    name: wasm32
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Configure & Build WASM
+        run: |
+          emcmake cmake -B build-wasm -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-wasm --parallel
+
+      - name: Test WASM
+        run: node tests/test_wasm.mjs build-wasm/bin/typr.mjs
+
+      - name: Package WASM
+        run: |
+          mkdir -p dist/wasm/content
+          cp build-wasm/bin/typr.mjs build-wasm/bin/typr.wasm dist/wasm/
+          cp assets/content/*.json dist/wasm/content/
+          (cd dist/wasm && zip -r "../typr-${{ inputs.artifact_prefix }}-wasm.zip" .)
+
+      - name: Upload WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact_prefix }}-wasm
+          path: dist/typr-*-wasm.zip
+          if-no-files-found: error
+
+  verify-lite:
+    name: lite-no-exceptions
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure & Test Lite Build
+        run: |
+          cmake -B build-lite \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DTYPR_BUILD_TUI=OFF \
+            -DTYPR_NO_EXCEPTIONS=ON \
+            -DTYPR_BUILD_TESTS=ON \
+            -DTYPR_BUILD_EXAMPLES=ON
+          cmake --build build-lite --parallel
+          ctest --test-dir build-lite --output-on-failure

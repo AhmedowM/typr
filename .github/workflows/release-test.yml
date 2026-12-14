@@ -1,0 +1,29 @@
+name: Release Dry-Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_label:
+        description: Artifact label for dry-run packages
+        required: false
+        default: dryrun
+        type: string
+
+jobs:
+  build:
+    uses: ./.github/workflows/release-build.yml
+    with:
+      artifact_prefix: ${{ inputs.version_label }}
+
+  verify-artifacts:
+    needs: [build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.version_label }}-*
+          merge-multiple: true
+          path: artifacts
+
+      - name: List packaged artifacts
+        run: ls -lh artifacts
