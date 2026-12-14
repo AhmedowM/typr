@@ -111,10 +111,11 @@ jobs:
 
       - name: Package WASM
         run: |
+          VER=$(grep -E '^CMAKE_PROJECT_VERSION:STATIC=' build-wasm/CMakeCache.txt | cut -d= -f2)
           mkdir -p dist/wasm/content
           cp build-wasm/bin/typr.mjs build-wasm/bin/typr.wasm dist/wasm/
           cp assets/content/*.json dist/wasm/content/
-          (cd dist/wasm && zip -r "../typr-${{ inputs.artifact_prefix }}-wasm.zip" .)
+          (cd dist/wasm && zip -r "../typr-${VER}-wasm32.zip" .)
 
       - name: Upload WASM artifact
         uses: actions/upload-artifact@v4
