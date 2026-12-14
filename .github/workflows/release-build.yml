@@ -121,7 +121,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact_prefix }}-wasm
-          path: dist/typr-*-wasm.zip
+          path: dist/typr-*-wasm32.zip
           if-no-files-found: error
 
   verify-lite:
